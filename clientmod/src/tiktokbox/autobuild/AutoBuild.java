@@ -3,30 +3,33 @@
 // <gameDir>/tiktokbox_autobuild.status. Protocol:
 //   BUILD <token> <blockId> <minX> <minY> <minZ> <maxX> <maxY> <maxZ>
 //   CANCEL [<token>]
-// Build plan: Baritone builds the box layer by layer bottom-up (buildInLayers, layerOrder=false).
-// When a layer is complete except for the block under the player's feet, the mod cancels pathing,
-// looks straight down and holds JUMP + CLICK_RIGHT (vanilla pillar jump) for exactly one block,
-// then restarts the builder for the next layer.
+// Build plan: creative flight inside the box (bridge sets /gamemode creative before BUILD).
+// The bot fills the lowest unfinished layer bottom-up in serpentine rows. Its hover point trails
+// the current cell by a fixed offset along the row direction, so it glides smoothly down each row
+// while the camera tracks the cell with only small changes; at row ends it turns around in a
+// smooth U-turn. Flight uses acceleration/brake limited integration (no teleports), a soft sway,
+// an S-curve camera at 8-12 deg/tick with a +/-0.4 deg micro-tremor and fast placement
+// (1-2 ticks per click) with short survey glances every 6-8 seconds.
+// Crater blocks from explosions become the new lowest layer and are rebuilt first. All positions
+// are clamped inside the box (Y never above maxY + 1.45).
 package tiktokbox.autobuild;
 
 import baritone.api.BaritoneAPI;
 import baritone.api.IBaritone;
 import baritone.api.Settings;
-import baritone.api.schematic.FillSchematic;
-import baritone.api.utils.BetterBlockPos;
-import baritone.api.utils.BlockOptionalMeta;
-import baritone.api.utils.BlockUtils;
-import baritone.api.utils.Rotation;
-import baritone.api.utils.input.Input;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.class_1268;
+import net.minecraft.class_1269;
+import net.minecraft.class_1656;
 import net.minecraft.class_1661;
-import net.minecraft.class_1792;
 import net.minecraft.class_1799;
-import net.minecraft.class_1935;
 import net.minecraft.class_2338;
+import net.minecraft.class_2350;
+import net.minecraft.class_243;
 import net.minecraft.class_2561;
 import net.minecraft.class_2680;
 import net.minecraft.class_310;
+import net.minecraft.class_3965;
 import net.minecraft.class_638;
 import net.minecraft.class_746;
 
@@ -34,16 +37,57 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Random;
 
 public final class AutoBuild {
     private static final int POLL_INTERVAL_TICKS = 5;
-    private static final int SCAN_INTERVAL_TICKS = 10;
+    private static final int SCAN_INTERVAL_TICKS = 2;
     private static final int STATUS_INTERVAL_TICKS = 10;
-    private static final int STALL_NOPROGRESS_TICKS = 60;
-    private static final int STALL_STILL_TICKS = 40;
-    private static final int MIN_BUILD_TICKS_BEFORE_STALL = 40;
-    private static final int PILLAR_TIMEOUT_TICKS = 120;
-    private static final float PILLAR_PITCH = 90.0F;
+
+    // Fast tempo: rightClickSpeed 1-2 ticks; survey glances 2-4 ticks every 6-8 s.
+    private static final int INITIAL_SURVEY_MIN_TICKS = 6;
+    private static final int INITIAL_SURVEY_MAX_TICKS = 12;
+    private static final int SURVEY_INTERVAL_MIN_TICKS = 120;
+    private static final int SURVEY_INTERVAL_MAX_TICKS = 160;
+    private static final int SURVEY_PAUSE_MIN_TICKS = 2;
+    private static final int SURVEY_PAUSE_MAX_TICKS = 4;
+    private static final int CLICK_BURST_MIN_TICKS = 12;
+    private static final int CLICK_BURST_MAX_TICKS = 36;
+    private static final int[] CLICK_SPEED_OPTIONS = {1, 1, 1, 2};
+    private static final int CLICK_CONFIRM_TICKS = 3;
+    private static final float CLICK_ALIGN_YAW_DEG = 6.0F;
+    private static final float CLICK_ALIGN_PITCH_DEG = 6.0F;
+
+    // Soft S-curve camera: 8-12 deg/tick cap, eased accel/brake, low-pass tremor +/-0.4 deg.
+    private static final float CAMERA_MIN_TURN_SPEED = 8.0F;
+    private static final float CAMERA_MAX_TURN_SPEED = 12.0F;
+    private static final float CAMERA_EASE_DEG = 18.0F;
+    private static final float CAMERA_ACCEL_FACTOR = 0.32F;
+    private static final float CAMERA_DECEL_FACTOR = 0.42F;
+    private static final float CAMERA_SNAP_DEG = 0.05F;
+    private static final float CAMERA_TREMOR_DEG = 0.4F;
+    private static final float TREMOR_SMOOTHING = 0.35F;
+    private static final int CAMERA_CAP_REROLL_MIN_TICKS = 30;
+    private static final int CAMERA_CAP_REROLL_MAX_TICKS = 70;
+    private static final float EYE_HEIGHT = 1.62F;
+
+    // Smooth creative flight controller.
+    private static final double REACH_LIMIT = 4.25D;
+    private static final double HOVER_ABOVE_LAYER = 1.55D;
+    private static final double HOVER_TOP_EXTRA = 1.45D;
+    private static final double BOX_MARGIN = 0.35D;
+    private static final double FLY_MAX_SPEED = 0.20D;
+    private static final double FLY_APPROACH_GAIN = 0.22D;
+    private static final double FLY_ACCEL = 0.024D;
+    private static final double FLY_BRAKE = 0.045D;
+    private static final double FLY_STOP_EPS = 0.030D;
+    private static final double HOVER_TRAIL = 1.30D;
+    private static final double HOVER_SIDE = 0.50D;
+    private static final double SWAY_AMPLITUDE = 0.14D;
+    private static final double SWAY_SPEED = 0.07D;
+    private static final double BOB_AMPLITUDE = 0.03D;
+    private static final double BOB_SPEED = 0.055D;
+    private static final double AIM_JITTER = 0.12D;
 
     private static AutoBuild instance;
 
@@ -59,30 +103,85 @@ public final class AutoBuild {
     private String message = "";
     private boolean hasBox = false;
     private String blockId = "minecraft:white_wool";
+    private String expectedItemId = "block.minecraft.white_wool";
     private int minX;
     private int minY;
     private int minZ;
     private int maxX;
     private int maxY;
     private int maxZ;
-    private BlockOptionalMeta bom;
 
     private int air = 0;
     private int lastAir = -1;
+    private int frontierY = -1;
     private int tickCounter = 0;
-    private int ticksSinceStart = 0;
-    private int noProgressTicks = 0;
-    private int stillTicks = 0;
-    private double lastX = 0.0;
-    private double lastY = 0.0;
-    private double lastZ = 0.0;
-    private boolean hasLastPos = false;
-    private int pillarTicks = 0;
-    private int pillarCellX = 0;
-    private int pillarCellY = 0;
-    private int pillarCellZ = 0;
-    private double pillarTargetY = 0.0;
+    private int scanCounter = 0;
     private boolean statusDirty = true;
+
+    private final Random rng = new Random();
+
+    // Survey micro-pauses.
+    private int surveyTicksLeft = 0;
+    private int ticksUntilSurvey = 0;
+    private double surveyGazeX = 0.0D;
+    private double surveyGazeY = 0.0D;
+    private double surveyGazeZ = 0.0D;
+
+    // Click rhythm and slot synchronization.
+    private int clickSpeed = 1;
+    private int clickSpeedTicksLeft = 0;
+    private int clickCooldownTicks = 0;
+    private int slotSyncTicks = 0;
+    private int recentClickX = 0;
+    private int recentClickY = 0;
+    private int recentClickZ = 0;
+    private int recentClickTicks = 0;
+
+    // Smooth camera + S-curve velocities.
+    private boolean aimInitialized = false;
+    private float aimYaw = 0.0F;
+    private float aimPitch = 0.0F;
+    private float aimYawVel = 0.0F;
+    private float aimPitchVel = 0.0F;
+    private float tremorYaw = 0.0F;
+    private float tremorPitch = 0.0F;
+    private float cameraTurnCap = CAMERA_MIN_TURN_SPEED;
+    private int cameraCapTicksLeft = 0;
+    private float facingTargetYaw = 0.0F;
+    private float facingTargetPitch = 0.0F;
+
+    // Serpentine sweep across the lowest unfinished layer.
+    private int sweepLayerY = -1;
+    private int sweepZ = 0;
+    private int sweepX = 0;
+    private int sweepDirX = 1;
+    private int sweepDirZ = 1;
+    private boolean sweepExhausted = false;
+    private boolean sweepDirty = true;
+
+    // Placement target (the current cell of the sweep).
+    private boolean hasTarget = false;
+    private boolean targetInReach = false;
+    private int targetCellX = 0;
+    private int targetCellY = 0;
+    private int targetCellZ = 0;
+    private double aimPointX = 0.0D;
+    private double aimPointY = 0.0D;
+    private double aimPointZ = 0.0D;
+    private boolean hasLastAim = false;
+    private double lastAimX = 0.0D;
+    private double lastAimZ = 0.0D;
+
+    // Hover point trailing the current target cell.
+    private boolean hasHover = false;
+    private double hoverX = 0.0D;
+    private double hoverY = 0.0D;
+    private double hoverZ = 0.0D;
+    private double swayPhase = 0.0D;
+
+    private double flyVx = 0.0D;
+    private double flyVy = 0.0D;
+    private double flyVz = 0.0D;
 
     private AutoBuild() {
         Path gameDir = FabricLoader.getInstance().getGameDir();
@@ -130,8 +229,8 @@ public final class AutoBuild {
         ensureBaritone();
         if ("building".equals(mode)) {
             tickBuilding(player, world);
-        } else if ("pillar".equals(mode)) {
-            tickPillar(player, world);
+        } else if ("done".equals(mode)) {
+            holdFlightPosition(player);
         }
         if (tickCounter % STATUS_INTERVAL_TICKS == 0) {
             safeWriteStatus(player);
@@ -169,16 +268,14 @@ public final class AutoBuild {
         s.renderSelectionCorners.value = false;
         s.allowBreak.value = false;
         s.allowInventory.value = true;
-        s.buildInLayers.value = true;
-        s.layerOrder.value = false;
-        s.layerHeight.value = 1;
-        s.startAtLayer.value = 0;
-        s.skipFailedLayers.value = false;
-        s.buildOnlySelection.value = false;
-        s.schematicOrientationX.value = false;
-        s.schematicOrientationY.value = false;
-        s.schematicOrientationZ.value = false;
-        s.randomLooking.value = 0.01D;
+        s.rightClickSpeed.value = 1;
+        s.randomLooking.value = 0.1D;
+        s.randomLooking113.value = 0.0D;
+        s.freeLook.value = false;
+        s.blockFreeLook.value = false;
+        s.antiCheatCompatibility.value = false;
+        s.smoothLook.value = false;
+        s.smoothLookTicks.value = 1;
     }
 
     private void pollCommand() {
@@ -234,7 +331,6 @@ public final class AutoBuild {
         }
         class_310 mc = class_310.method_1551();
         if (mc == null || mc.field_1724 == null || mc.field_1687 == null) {
-            // Keep the command pending until the player joins a world.
             pendingBuild = true;
             mode = "waiting";
             message = "player_offline";
@@ -257,263 +353,696 @@ public final class AutoBuild {
 
     private void startRound(class_746 player, class_638 world) {
         cancelAll();
-        primeBlockDrops(blockId);
-        bom = new BlockOptionalMeta(blockId);
+        expectedItemId = itemDescriptionId(blockId);
         hasBox = true;
-        air = countAir(world);
-        lastAir = air;
-        ticksSinceStart = 0;
-        noProgressTicks = 0;
-        stillTicks = 0;
-        hasLastPos = false;
-        statusDirty = true;
+        air = 0;
+        lastAir = -1;
+        frontierY = -1;
+        scanCounter = 0;
+        recentClickTicks = 0;
+        clickCooldownTicks = 0;
+        clickSpeedTicksLeft = 0;
+        slotSyncTicks = 0;
+        rollClickSpeed();
+        rollCameraCap();
+        aimInitialized = false;
+        aimYawVel = 0.0F;
+        aimPitchVel = 0.0F;
+        tremorYaw = 0.0F;
+        tremorPitch = 0.0F;
+        hasTarget = false;
+        hasLastAim = false;
+        hasHover = false;
+        sweepLayerY = -1;
+        sweepDirty = true;
+        swingSway();
+        flyVx = 0.0D;
+        flyVy = 0.0D;
+        flyVz = 0.0D;
+
+        clampIntoBox(player);
+        player.method_18800(0.0D, 0.0D, 0.0D);
+        class_1656 abilities = player.method_31549();
+        if (abilities != null) {
+            abilities.field_7479 = true;
+            abilities.field_7478 = true;
+        }
+        syncAimToPlayer(player);
+
+        updateScan(world, true);
         if (air <= 0) {
-            mode = "done";
-            message = "already_full";
-            safeWriteStatus(player);
+            finishDone(player);
             return;
         }
-        if (!selectWool(player)) {
-            mode = "error";
-            message = "no_wool_in_hotbar";
-            safeWriteStatus(player);
-            return;
-        }
-        startBuilder();
+        initSweep(player);
         mode = "building";
-        message = "started";
-        safeWriteStatus(player);
+        message = "flying";
+        surveyTicksLeft = INITIAL_SURVEY_MIN_TICKS
+                + rng.nextInt(INITIAL_SURVEY_MAX_TICKS - INITIAL_SURVEY_MIN_TICKS + 1);
+        ticksUntilSurvey = rollSurveyInterval();
+        pickSurveyGaze(player, world);
+        statusDirty = true;
     }
 
-    // Baritone 1.10.4 builds a LootDataManager through a server-only reflection hack when it resolves block
-    // drops for BlockOptionalMeta. On a Fabric client that reload crashes inside the resource-conditions
-    // mixin (NPE in SimpleReloadableResourceManager.createReload), which kills every BUILD command.
-    // Seeding BlockOptionalMeta.drops with the target block and its item short-circuits the loot lookup.
-    // The builder matches block states and the hotbar check matches the item hash, so the entry must be real.
-    @SuppressWarnings("unchecked")
-    private static void primeBlockDrops(String selector) {
-        try {
-            java.lang.reflect.Field dropsField = BlockOptionalMeta.class.getDeclaredField("drops");
-            dropsField.setAccessible(true);
-            Object raw = dropsField.get(null);
-            if (!(raw instanceof java.util.Map)) {
-                return;
-            }
-            Object block = BlockUtils.stringToBlockRequired(selector);
-            class_1792 item = ((class_1935) (Object) block).method_8389();
-            if (block == null || item == null) {
-                return;
-            }
-            ((java.util.Map<Object, Object>) raw).putIfAbsent(block, java.util.List.of(item));
-        } catch (Throwable ignored) {
-            // Fall through to Baritone's own lookup; status will surface the error if it fails.
-        }
-    }
-
-    private void startBuilder() {
-        baritone.getPathingBehavior().cancelEverything();
-        baritone.getInputOverrideHandler().clearAllKeys();
-        int sx = maxX - minX + 1;
-        int sy = maxY - minY + 1;
-        int sz = maxZ - minZ + 1;
-        FillSchematic schematic = new FillSchematic(sx, sy, sz, bom);
-        baritone.getBuilderProcess().build("tiktokbox", schematic, new BetterBlockPos(minX, minY, minZ));
+    private int rollSurveyInterval() {
+        return SURVEY_INTERVAL_MIN_TICKS + rng.nextInt(SURVEY_INTERVAL_MAX_TICKS - SURVEY_INTERVAL_MIN_TICKS + 1);
     }
 
     private void tickBuilding(class_746 player, class_638 world) {
-        ticksSinceStart++;
-        noProgressTicks++;
-        if (tickCounter % SCAN_INTERVAL_TICKS == 0) {
-            int current = countAir(world);
-            if (current < lastAir) {
-                noProgressTicks = 0;
-            }
-            air = current;
-            lastAir = current;
-            if (current <= 0) {
-                finishDone(player, world);
-                return;
-            }
+        scanCounter++;
+        if (scanCounter >= SCAN_INTERVAL_TICKS) {
+            scanCounter = 0;
+            updateScan(world, false);
         }
-        double x = player.method_23317();
-        double y = player.method_23318();
-        double z = player.method_23321();
-        if (hasLastPos && Math.abs(x - lastX) < 0.02 && Math.abs(y - lastY) < 0.02 && Math.abs(z - lastZ) < 0.02) {
-            stillTicks++;
+        if (air <= 0) {
+            finishDone(player);
+            return;
+        }
+        if (sweepLayerY != frontierY || sweepDirty) {
+            initSweep(player);
+        }
+        class_1656 abilities = player.method_31549();
+        if (abilities != null) {
+            abilities.field_7479 = true;
+            abilities.field_7478 = true;
+        }
+
+        if (slotSyncTicks > 0) {
+            slotSyncTicks--;
+        }
+        if (!selectWool(player)) {
+            if (!"no_wool".equals(message)) {
+                message = "no_wool";
+                statusDirty = true;
+            }
+        } else if ("no_wool".equals(message)) {
+            message = "flying";
+            statusDirty = true;
+        }
+
+        // Survey glance: 2-4 ticks, every 6-8 s; movement continues, clicks pause.
+        if (surveyTicksLeft > 0) {
+            surveyTicksLeft--;
+            if (surveyTicksLeft == 0) {
+                ticksUntilSurvey = rollSurveyInterval();
+            }
         } else {
-            stillTicks = 0;
+            ticksUntilSurvey--;
+            if (ticksUntilSurvey <= 0) {
+                surveyTicksLeft = SURVEY_PAUSE_MIN_TICKS
+                        + rng.nextInt(SURVEY_PAUSE_MAX_TICKS - SURVEY_PAUSE_MIN_TICKS + 1);
+                ticksUntilSurvey = rollSurveyInterval();
+                pickSurveyGaze(player, world);
+            }
         }
-        lastX = x;
-        lastY = y;
-        lastZ = z;
-        hasLastPos = true;
-        if (ticksSinceStart > MIN_BUILD_TICKS_BEFORE_STALL
-                && noProgressTicks > STALL_NOPROGRESS_TICKS
-                && stillTicks > STALL_STILL_TICKS) {
-            tryStartPillar(player, world, x, y, z);
+
+        if (clickCooldownTicks > 0) {
+            clickCooldownTicks--;
+        }
+        if (recentClickTicks > 0) {
+            recentClickTicks--;
+        }
+        if (clickSpeedTicksLeft > 0) {
+            clickSpeedTicksLeft--;
+            if (clickSpeedTicksLeft <= 0) {
+                rollClickSpeed();
+            }
+        } else {
+            rollClickSpeed();
+        }
+        if (cameraCapTicksLeft > 0) {
+            cameraCapTicksLeft--;
+            if (cameraCapTicksLeft <= 0) {
+                rollCameraCap();
+            }
+        } else {
+            rollCameraCap();
+        }
+
+        // Advance the sweep cursor if the current target is no longer placeable.
+        if (hasTarget) {
+            if (!isPlaceable(world, targetCellX, targetCellY, targetCellZ)
+                    || isRecentClickTarget(targetCellX, targetCellY, targetCellZ)) {
+                if (sweepX == targetCellX && sweepZ == targetCellZ) {
+                    advanceSweep();
+                }
+                hasTarget = false;
+            }
+        }
+        if (!hasTarget) {
+            findNextTarget(world);
+        }
+        if (hasTarget) {
+            updateHoverForTarget();
+        } else if (!hasHover) {
+            setHoverOverBoxCenter();
+        }
+
+        updateFlight(player, hoverX, hoverY, hoverZ);
+
+        boolean targetFound = hasTarget;
+        if (targetFound) {
+            double ex = player.method_23317();
+            double ey = player.method_23318() + EYE_HEIGHT;
+            double ez = player.method_23321();
+            targetInReach = withinReach(ex, ey, ez, aimPointX, aimPointY, aimPointZ);
+        } else {
+            targetInReach = false;
+        }
+
+        double gazeX;
+        double gazeY;
+        double gazeZ;
+        if (surveyTicksLeft > 0) {
+            gazeX = surveyGazeX;
+            gazeY = surveyGazeY;
+            gazeZ = surveyGazeZ;
+        } else if (targetFound) {
+            gazeX = aimPointX;
+            gazeY = aimPointY;
+            gazeZ = aimPointZ;
+        } else if (hasLastAim) {
+            gazeX = lastAimX;
+            gazeY = frontierY < minY ? minY : frontierY;
+            gazeZ = lastAimZ;
+        } else {
+            gazeX = hoverX;
+            gazeY = hoverY - 1.0D;
+            gazeZ = hoverZ;
+        }
+        updateCameraTowards(player, gazeX, gazeY, gazeZ);
+
+        if (targetFound && targetInReach && surveyTicksLeft <= 0 && clickCooldownTicks <= 0 && slotSyncTicks <= 0) {
+            if (cameraAlignedForClick()) {
+                attemptPlace(player);
+            }
         }
     }
 
-    private void tryStartPillar(class_746 player, class_638 world, double x, double y, double z) {
-        int bx = (int) Math.floor(x);
-        int by = (int) Math.floor(y + 0.001);
-        int bz = (int) Math.floor(z);
-        boolean insideFootprint = bx >= minX && bx <= maxX && bz >= minZ && bz <= maxZ;
-        if (!insideFootprint) {
-            // The player is not standing in the box footprint (for example on top of the box):
-            // restart the builder if it stalled, nothing to pillar here.
-            if (noProgressTicks > STALL_NOPROGRESS_TICKS * 2) {
-                startBuilder();
-                ticksSinceStart = 0;
-                noProgressTicks = 0;
-                stillTicks = 0;
-                hasLastPos = false;
-                message = "restarted";
+    private void updateScan(class_638 world, boolean initial) {
+        int previousFrontier = frontierY;
+        int previousAir = lastAir;
+        int count = 0;
+        int lowestAir = -1;
+        for (int y = minY; y <= maxY; y++) {
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    if (isAirAt(world, x, y, z)) {
+                        count++;
+                        if (lowestAir < 0) {
+                            lowestAir = y;
+                        }
+                    }
+                }
+            }
+        }
+        air = count;
+        frontierY = lowestAir;
+        if (!initial) {
+            if (previousFrontier != lowestAir) {
+                hasTarget = false;
+                targetInReach = false;
+                sweepDirty = true;
+            } else if (previousAir >= 0 && count > previousAir) {
+                // New air opened on the current layer (explosion crater): restart the sweep.
+                hasTarget = false;
+                targetInReach = false;
+                sweepDirty = true;
+            }
+        }
+        lastAir = count;
+    }
+
+    private void finishDone(class_746 player) {
+        mode = "done";
+        message = "done";
+        air = 0;
+        lastAir = 0;
+        frontierY = -1;
+        hasTarget = false;
+        targetInReach = false;
+        sweepExhausted = true;
+        surveyTicksLeft = 0;
+        flyVx = 0.0D;
+        flyVy = 0.0D;
+        flyVz = 0.0D;
+        if (player != null) {
+            player.method_18800(0.0D, 0.0D, 0.0D);
+            class_1656 abilities = player.method_31549();
+            if (abilities != null) {
+                abilities.field_7479 = true;
+                abilities.field_7478 = true;
+            }
+        }
+        statusDirty = true;
+    }
+
+    private void holdFlightPosition(class_746 player) {
+        if (player == null) {
+            return;
+        }
+        class_1656 abilities = player.method_31549();
+        if (abilities != null) {
+            abilities.field_7479 = true;
+            abilities.field_7478 = true;
+        }
+        player.method_18800(0.0D, 0.0D, 0.0D);
+    }
+
+    // --- Flight -----------------------------------------------------------------
+
+    private void updateFlight(class_746 player, double targetX, double targetY, double targetZ) {
+        double px = player.method_23317();
+        double py = player.method_23318();
+        double pz = player.method_23321();
+
+        // Gentle sway/bob around the hover point: soft curved flight instead of a rigid rail.
+        double phase = tickCounter * SWAY_SPEED + swayPhase;
+        double tx = clamp(targetX, safeMinX(), safeMaxX());
+        double ty = clamp(targetY + Math.sin(tickCounter * BOB_SPEED + swayPhase) * BOB_AMPLITUDE, safeMinY(), safeMaxY());
+        double tz = clamp(targetZ + Math.sin(phase) * SWAY_AMPLITUDE, safeMinZ(), safeMaxZ());
+
+        double dx = tx - px;
+        double dy = ty - py;
+        double dz = tz - pz;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double desiredSpeed = dist < FLY_STOP_EPS ? 0.0D : Math.min(FLY_MAX_SPEED, dist * FLY_APPROACH_GAIN);
+        double dvx = 0.0D;
+        double dvy = 0.0D;
+        double dvz = 0.0D;
+        if (dist > 1.0E-6D) {
+            double inv = desiredSpeed / dist;
+            dvx = dx * inv;
+            dvy = dy * inv;
+            dvz = dz * inv;
+        }
+        double ex = dvx - flyVx;
+        double ey = dvy - flyVy;
+        double ez = dvz - flyVz;
+        double errMag = Math.sqrt(ex * ex + ey * ey + ez * ez);
+        if (errMag > 1.0E-9D) {
+            double speed = Math.sqrt(flyVx * flyVx + flyVy * flyVy + flyVz * flyVz);
+            double limit = desiredSpeed < speed ? FLY_BRAKE : FLY_ACCEL;
+            double step = Math.min(errMag, limit);
+            double scale = step / errMag;
+            flyVx += ex * scale;
+            flyVy += ey * scale;
+            flyVz += ez * scale;
+        }
+
+        double nx = px + flyVx;
+        double ny = py + flyVy;
+        double nz = pz + flyVz;
+        if (nx < safeMinX()) {
+            nx = safeMinX();
+            flyVx = 0.0D;
+        } else if (nx > safeMaxX()) {
+            nx = safeMaxX();
+            flyVx = 0.0D;
+        }
+        if (ny < safeMinY()) {
+            ny = safeMinY();
+            flyVy = 0.0D;
+        } else if (ny > safeMaxY()) {
+            ny = safeMaxY();
+            flyVy = 0.0D;
+        }
+        if (nz < safeMinZ()) {
+            nz = safeMinZ();
+            flyVz = 0.0D;
+        } else if (nz > safeMaxZ()) {
+            nz = safeMaxZ();
+            flyVz = 0.0D;
+        }
+        player.method_5814(nx, ny, nz);
+        // The vanilla physics pass runs before END_CLIENT_TICK; zero residual motion so flight
+        // position is exactly the integrated path above and gravity never fights it.
+        player.method_18800(0.0D, 0.0D, 0.0D);
+    }
+
+    private void clampIntoBox(class_746 player) {
+        double x = clamp(player.method_23317(), safeMinX(), safeMaxX());
+        double y = clamp(player.method_23318(), safeMinY(), safeMaxY());
+        double z = clamp(player.method_23321(), safeMinZ(), safeMaxZ());
+        player.method_5814(x, y, z);
+    }
+
+    private void swingSway() {
+        swayPhase = rng.nextDouble() * Math.PI * 2.0D;
+    }
+
+    // --- Serpentine sweep ---------------------------------------------------------
+
+    private void initSweep(class_746 player) {
+        sweepLayerY = frontierY;
+        sweepDirty = false;
+        sweepExhausted = false;
+        double px = player.method_23317();
+        double pz = player.method_23321();
+        sweepDirX = px <= boxCenterX() ? 1 : -1;
+        sweepDirZ = pz <= boxCenterZ() ? 1 : -1;
+        sweepZ = sweepDirZ > 0 ? minZ : maxZ;
+        sweepX = sweepDirX > 0 ? minX : maxX;
+        hasTarget = false;
+        targetInReach = false;
+        swingSway();
+    }
+
+    private void advanceSweep() {
+        int nx = sweepX + sweepDirX;
+        if (nx < minX || nx > maxX) {
+            int nz = sweepZ + sweepDirZ;
+            if (nz < minZ || nz > maxZ) {
+                sweepExhausted = true;
+                return;
+            }
+            sweepZ = nz;
+            sweepDirX = -sweepDirX;
+            sweepX = sweepDirX > 0 ? minX : maxX;
+        } else {
+            sweepX = nx;
+        }
+    }
+
+    private void findNextTarget(class_638 world) {
+        int layer = frontierY;
+        if (layer < minY) {
+            hasTarget = false;
+            return;
+        }
+        int guard = 0;
+        while (!sweepExhausted && guard < 4096) {
+            guard++;
+            if (sweepX >= minX && sweepX <= maxX && sweepZ >= minZ && sweepZ <= maxZ
+                    && isPlaceable(world, sweepX, layer, sweepZ)
+                    && !isRecentClickTarget(sweepX, layer, sweepZ)) {
+                hasTarget = true;
+                targetCellX = sweepX;
+                targetCellY = layer;
+                targetCellZ = sweepZ;
+                aimPointX = cellAimX(sweepX, sweepZ);
+                aimPointY = layer;
+                aimPointZ = cellAimZ(layer, sweepX, sweepZ);
+                lastAimX = aimPointX;
+                lastAimZ = aimPointZ;
+                hasLastAim = true;
+                return;
+            }
+            advanceSweep();
+        }
+        hasTarget = false;
+    }
+
+    private void updateHoverForTarget() {
+        double cx = targetCellX + 0.5D;
+        double cz = targetCellZ + 0.5D;
+        double side = cz <= boxCenterZ() ? HOVER_SIDE : -HOVER_SIDE;
+        double hx = cx - sweepDirX * HOVER_TRAIL;
+        double hz = cz + side;
+        hoverX = clamp(hx, safeMinX(), safeMaxX());
+        hoverZ = clamp(hz, safeMinZ(), safeMaxZ());
+        hoverY = hoverYFor(targetCellY);
+        hasHover = true;
+    }
+
+    private void setHoverOverBoxCenter() {
+        hoverX = boxCenterX();
+        hoverY = hoverYFor(frontierY < minY ? minY : frontierY);
+        hoverZ = boxCenterZ();
+        hasHover = true;
+    }
+
+    private double hoverYFor(int layerY) {
+        return clamp(layerY + HOVER_ABOVE_LAYER, minY, maxY + HOVER_TOP_EXTRA);
+    }
+
+    // --- Target helpers -----------------------------------------------------------
+
+    private boolean withinReach(double ex, double ey, double ez, double ax, double ay, double az) {
+        double dx = ax - ex;
+        double dy = ay - ey;
+        double dz = az - ez;
+        return dx * dx + dy * dy + dz * dz <= REACH_LIMIT * REACH_LIMIT;
+    }
+
+    private boolean isRecentClickTarget(int x, int y, int z) {
+        return recentClickTicks > 0 && recentClickX == x && recentClickY == y && recentClickZ == z;
+    }
+
+    private boolean isPlaceable(class_638 world, int x, int y, int z) {
+        return isAirAt(world, x, y, z) && !isAirAt(world, x, y - 1, z);
+    }
+
+    private double cellAimX(int x, int z) {
+        return x + 0.5D + cellJitter(x, z, 17) * AIM_JITTER;
+    }
+
+    private double cellAimZ(int y, int x, int z) {
+        return z + 0.5D + cellJitter(x * 31 + y, z * 17 + x, 53) * AIM_JITTER;
+    }
+
+    private double cellJitter(int a, int b, int salt) {
+        int h = a * 73856093 ^ b * 19349663 ^ salt * 83492791;
+        h ^= (h >>> 13);
+        h *= 1274126177;
+        h ^= (h >>> 16);
+        return ((h & 0xFFFF) / 65535.0D) - 0.5D;
+    }
+
+    private void attemptPlace(class_746 player) {
+        if (!selectWool(player)) {
+            if (!"no_wool".equals(message)) {
+                message = "no_wool";
                 statusDirty = true;
             }
             return;
         }
-        if (by < minY || by > maxY) {
+        class_310 mc = class_310.method_1551();
+        if (mc == null || mc.field_1761 == null) {
             return;
         }
-        if (!player.method_24828()) {
-            return;
-        }
-        if (!isAirAt(world, bx, by, bz)) {
-            // The block at the player's feet is already built; nothing to pillar.
-            return;
-        }
-        if (!isAirAt(world, bx, by + 1, bz)) {
-            message = "head_blocked";
-            return;
-        }
-        class_2680 below = world.method_8320(new class_2338(bx, by - 1, bz));
-        if (below == null || below.method_26215()) {
-            return;
-        }
-        if (!selectWool(player)) {
-            clearInputs();
-            baritone.getPathingBehavior().cancelEverything();
-            mode = "error";
-            message = "no_wool_in_hotbar";
-            statusDirty = true;
-            return;
-        }
-        baritone.getPathingBehavior().cancelEverything();
-        clearInputs();
-        pillarCellX = bx;
-        pillarCellY = by;
-        pillarCellZ = bz;
-        pillarTargetY = by + 1.0D;
-        pillarTicks = 0;
-        mode = "pillar";
-        message = "pillar_up";
-        statusDirty = true;
-    }
-
-    private void tickPillar(class_746 player, class_638 world) {
-        pillarTicks++;
-        double feetY = player.method_23318();
-        boolean landed = player.method_24828()
-                && feetY >= pillarTargetY - 0.01D
-                && !isAirAt(world, pillarCellX, pillarCellY, pillarCellZ);
-        if (landed) {
-            clearInputs();
-            int current = countAir(world);
-            air = current;
-            lastAir = current;
-            if (current <= 0) {
-                finishDone(player, world);
-                return;
+        class_243 hitVec = new class_243(aimPointX, aimPointY, aimPointZ);
+        class_2338 blockPos = new class_2338(targetCellX, targetCellY - 1, targetCellZ);
+        class_3965 hit = new class_3965(hitVec, class_2350.field_11036, blockPos, false);
+        class_1269 result = mc.field_1761.method_2896(player, class_1268.field_5808, hit);
+        boolean placed = result != null && result.method_23665();
+        if (placed) {
+            recentClickX = targetCellX;
+            recentClickY = targetCellY;
+            recentClickZ = targetCellZ;
+            recentClickTicks = CLICK_CONFIRM_TICKS;
+            if (sweepX == targetCellX && sweepZ == targetCellZ) {
+                advanceSweep();
             }
-            startBuilder();
-            mode = "building";
-            message = "layer_up";
-            ticksSinceStart = 0;
-            noProgressTicks = 0;
-            stillTicks = 0;
-            hasLastPos = false;
-            statusDirty = true;
-            safeWriteStatus(player);
-            return;
+            hasTarget = false;
+            targetInReach = false;
         }
-        if (pillarTicks > PILLAR_TIMEOUT_TICKS) {
-            clearInputs();
-            startBuilder();
-            mode = "building";
-            message = "pillar_timeout";
-            ticksSinceStart = 0;
-            noProgressTicks = 0;
-            stillTicks = 0;
-            hasLastPos = false;
-            statusDirty = true;
-            return;
-        }
-        if (pillarTicks % 10 == 1 && !selectWool(player)) {
-            clearInputs();
-            baritone.getPathingBehavior().cancelEverything();
-            mode = "error";
-            message = "no_wool_in_hotbar";
-            statusDirty = true;
-            return;
-        }
-        baritone.getLookBehavior().updateTarget(new Rotation(player.method_36454(), PILLAR_PITCH), true);
-        baritone.getInputOverrideHandler().setInputForceState(Input.JUMP, true);
-        baritone.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);
+        clickCooldownTicks = placed ? clickSpeed : Math.max(clickSpeed, 2);
     }
 
-    private void finishDone(class_746 player, class_638 world) {
-        cancelAll();
-        mode = "done";
-        message = "built";
-        air = 0;
-        lastAir = 0;
-        statusDirty = true;
-        safeWriteStatus(player);
+    private void rollClickSpeed() {
+        clickSpeed = CLICK_SPEED_OPTIONS[rng.nextInt(CLICK_SPEED_OPTIONS.length)];
+        clickSpeedTicksLeft = CLICK_BURST_MIN_TICKS
+                + rng.nextInt(CLICK_BURST_MAX_TICKS - CLICK_BURST_MIN_TICKS + 1);
     }
+
+    // --- Camera -------------------------------------------------------------------
+
+    private void syncAimToPlayer(class_746 player) {
+        aimYaw = wrapDegrees(player.method_36454());
+        aimPitch = player.method_36455();
+        aimYawVel = 0.0F;
+        aimPitchVel = 0.0F;
+        facingTargetYaw = aimYaw;
+        facingTargetPitch = aimPitch;
+        aimInitialized = true;
+    }
+
+    private void rollCameraCap() {
+        cameraTurnCap = CAMERA_MIN_TURN_SPEED + rng.nextFloat() * (CAMERA_MAX_TURN_SPEED - CAMERA_MIN_TURN_SPEED);
+        cameraCapTicksLeft = CAMERA_CAP_REROLL_MIN_TICKS
+                + rng.nextInt(CAMERA_CAP_REROLL_MAX_TICKS - CAMERA_CAP_REROLL_MIN_TICKS + 1);
+    }
+
+    private void updateCameraTowards(class_746 player, double gazeX, double gazeY, double gazeZ) {
+        if (!aimInitialized) {
+            syncAimToPlayer(player);
+        }
+        double ex = player.method_23317();
+        double ey = player.method_23318() + EYE_HEIGHT;
+        double ez = player.method_23321();
+        double dx = gazeX - ex;
+        double dy = gazeY - ey;
+        double dz = gazeZ - ez;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        float targetYaw = horizontal < 0.20D ? facingTargetYaw
+                : (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0D);
+        float targetPitch = (float) (-Math.toDegrees(Math.atan2(dy, Math.max(horizontal, 1.0E-4D))));
+        facingTargetYaw = targetYaw;
+        facingTargetPitch = targetPitch;
+
+        float yawError = wrapDegrees(targetYaw - aimYaw);
+        float pitchError = targetPitch - aimPitch;
+        aimYawVel = stepTurn(aimYawVel, yawError, cameraTurnCap);
+        aimPitchVel = stepTurn(aimPitchVel, pitchError, cameraTurnCap);
+        aimYaw = wrapDegrees(aimYaw + aimYawVel);
+        aimPitch = clamp(aimPitch + aimPitchVel, -89.0F, 89.0F);
+
+        float targetTremorYaw = (rng.nextFloat() - 0.5F) * 2.0F * CAMERA_TREMOR_DEG;
+        float targetTremorPitch = (rng.nextFloat() - 0.5F) * 2.0F * CAMERA_TREMOR_DEG;
+        tremorYaw += (targetTremorYaw - tremorYaw) * TREMOR_SMOOTHING;
+        tremorPitch += (targetTremorPitch - tremorPitch) * TREMOR_SMOOTHING;
+        tremorYaw = clamp(tremorYaw, -CAMERA_TREMOR_DEG, CAMERA_TREMOR_DEG);
+        tremorPitch = clamp(tremorPitch, -CAMERA_TREMOR_DEG, CAMERA_TREMOR_DEG);
+        player.method_36456(wrapDegrees(aimYaw + tremorYaw));
+        player.method_36457(clamp(aimPitch + tremorPitch, -89.0F, 89.0F));
+    }
+
+    // S-curve per axis: smoothstep-shaped desired speed (ease-in from rest, ease-out on arrival),
+    // bounded by a kinematic stop curve and by 8-12 deg/tick, with limited accel and stronger brake.
+    private float stepTurn(float velocity, float error, float cap) {
+        float absError = Math.abs(error);
+        if (absError <= CAMERA_SNAP_DEG && Math.abs(velocity) <= 0.2F) {
+            return 0.0F;
+        }
+        float t = Math.min(1.0F, absError / CAMERA_EASE_DEG);
+        float ease = t * t * (3.0F - 2.0F * t);
+        float accel = cap * CAMERA_ACCEL_FACTOR;
+        float decel = cap * CAMERA_DECEL_FACTOR;
+        float desired = Math.min(cap * ease, (float) Math.sqrt(2.0D * decel * absError));
+        if (error < 0.0F) {
+            desired = -desired;
+        }
+        float limit = Math.abs(desired) < Math.abs(velocity) ? decel : accel;
+        return velocity + clamp(desired - velocity, -limit, limit);
+    }
+
+    private boolean cameraAlignedForClick() {
+        float yawError = Math.abs(wrapDegrees(facingTargetYaw - aimYaw));
+        float pitchError = Math.abs(facingTargetPitch - aimPitch);
+        return yawError <= CLICK_ALIGN_YAW_DEG && pitchError <= CLICK_ALIGN_PITCH_DEG;
+    }
+
+    private void pickSurveyGaze(class_746 player, class_638 world) {
+        int layer = frontierY;
+        if (layer < minY) {
+            layer = minY;
+        }
+        double baseX = hasLastAim ? lastAimX : player.method_23317();
+        double baseZ = hasLastAim ? lastAimZ : player.method_23321();
+        double foundX = Double.NaN;
+        double foundZ = Double.NaN;
+        for (int attempt = 0; attempt < 24; attempt++) {
+            int x = minX + rng.nextInt(maxX - minX + 1);
+            int z = minZ + rng.nextInt(maxZ - minZ + 1);
+            double dx = (x + 0.5D) - baseX;
+            double dz = (z + 0.5D) - baseZ;
+            double d2 = dx * dx + dz * dz;
+            if (d2 < 4.0D || d2 > 20.25D) {
+                continue;
+            }
+            if (hasTarget && x == targetCellX && z == targetCellZ) {
+                continue;
+            }
+            foundX = x + 0.5D + (rng.nextDouble() - 0.5D) * 0.5D;
+            foundZ = z + 0.5D + (rng.nextDouble() - 0.5D) * 0.5D;
+            break;
+        }
+        if (Double.isNaN(foundX)) {
+            foundX = boxCenterX() + (rng.nextDouble() - 0.5D) * 4.0D;
+            foundZ = boxCenterZ() + (rng.nextDouble() - 0.5D) * 4.0D;
+        }
+        surveyGazeX = clamp(foundX, safeMinX(), safeMaxX());
+        surveyGazeY = layer;
+        surveyGazeZ = clamp(foundZ, safeMinZ(), safeMaxZ());
+    }
+
+    // --- Lifecycle ----------------------------------------------------------------
 
     private void cancelAll() {
+        hasTarget = false;
+        targetInReach = false;
+        hasLastAim = false;
+        hasHover = false;
+        sweepExhausted = true;
+        sweepLayerY = -1;
+        surveyTicksLeft = 0;
+        ticksUntilSurvey = 0;
+        clickCooldownTicks = 0;
+        slotSyncTicks = 0;
+        recentClickTicks = 0;
+        aimYawVel = 0.0F;
+        aimPitchVel = 0.0F;
+        tremorYaw = 0.0F;
+        tremorPitch = 0.0F;
+        flyVx = 0.0D;
+        flyVy = 0.0D;
+        flyVz = 0.0D;
+        frontierY = -1;
+        lastAir = -1;
+        air = 0;
         if (baritone != null) {
             try {
                 baritone.getPathingBehavior().cancelEverything();
             } catch (Throwable ignored) {
-                // Baritone may not be ready yet.
+                // Pathing behaviour may not be ready yet.
             }
             try {
                 baritone.getInputOverrideHandler().clearAllKeys();
             } catch (Throwable ignored) {
                 // Input override handler unavailable.
+            }
+        }
+        class_310 mc = class_310.method_1551();
+        class_746 player = mc == null ? null : mc.field_1724;
+        if (player != null) {
+            player.method_18800(0.0D, 0.0D, 0.0D);
+            class_1656 abilities = player.method_31549();
+            if (abilities != null) {
+                abilities.field_7479 = false;
+                abilities.field_7478 = false;
             }
         }
         statusDirty = true;
     }
 
-    private void clearInputs() {
-        if (baritone != null) {
-            try {
-                baritone.getInputOverrideHandler().clearAllKeys();
-            } catch (Throwable ignored) {
-                // Input override handler unavailable.
-            }
-        }
+    private String itemDescriptionId(String id) {
+        String clean = id == null ? "minecraft:white_wool" : id.trim();
+        int colon = clean.indexOf(':');
+        String namespace = colon > 0 ? clean.substring(0, colon) : "minecraft";
+        String path = colon > 0 ? clean.substring(colon + 1) : clean;
+        // Block items (white_wool) report "block.minecraft.white_wool"; pure items use "item.*".
+        return "block." + namespace + "." + path;
     }
 
     private boolean selectWool(class_746 player) {
-        if (bom == null) {
-            return false;
-        }
         class_1661 inventory = player.method_31548();
         if (inventory == null) {
             return false;
         }
         for (int slot = 0; slot < 9; slot++) {
             class_1799 stack = inventory.method_5438(slot);
-            if (stack != null && !stack.method_7960() && bom.matches(stack)) {
-                inventory.field_7545 = slot;
+            if (stack != null && !stack.method_7960() && matchesExpected(stack.method_7922())) {
+                if (inventory.field_7545 != slot) {
+                    inventory.field_7545 = slot;
+                    // One full tick lets the selected-slot packet reach the server before the click.
+                    slotSyncTicks = 2;
+                }
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean matchesExpected(String descId) {
+        if (descId == null) {
+            return false;
+        }
+        if (expectedItemId.equals(descId)) {
+            return true;
+        }
+        int dot = expectedItemId.indexOf('.');
+        return dot > 0 && ("item" + expectedItemId.substring(dot)).equals(descId);
     }
 
     private boolean isAirAt(class_638 world, int x, int y, int z) {
@@ -521,18 +1050,55 @@ public final class AutoBuild {
         return state == null || state.method_26215();
     }
 
-    private int countAir(class_638 world) {
-        int count = 0;
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    if (isAirAt(world, x, y, z)) {
-                        count++;
-                    }
-                }
-            }
+    private double boxCenterX() {
+        return (minX + maxX + 1) * 0.5D;
+    }
+
+    private double boxCenterZ() {
+        return (minZ + maxZ + 1) * 0.5D;
+    }
+
+    private double safeMinX() {
+        return minX + BOX_MARGIN;
+    }
+
+    private double safeMaxX() {
+        return maxX + 1.0D - BOX_MARGIN;
+    }
+
+    private double safeMinZ() {
+        return minZ + BOX_MARGIN;
+    }
+
+    private double safeMaxZ() {
+        return maxZ + 1.0D - BOX_MARGIN;
+    }
+
+    private double safeMinY() {
+        return minY;
+    }
+
+    private double safeMaxY() {
+        return maxY + HOVER_TOP_EXTRA;
+    }
+
+    private static float wrapDegrees(float degrees) {
+        float wrapped = degrees % 360.0F;
+        if (wrapped >= 180.0F) {
+            wrapped -= 360.0F;
         }
-        return count;
+        if (wrapped < -180.0F) {
+            wrapped += 360.0F;
+        }
+        return wrapped;
+    }
+
+    private static float clamp(float value, float low, float high) {
+        return Math.max(low, Math.min(high, value));
+    }
+
+    private static double clamp(double value, double low, double high) {
+        return Math.max(low, Math.min(high, value));
     }
 
     private void safeWriteStatus(class_746 player) {
@@ -546,7 +1112,7 @@ public final class AutoBuild {
     private void writeStatus(class_746 player) {
         StringBuilder sb = new StringBuilder();
         sb.append("state=").append(mode);
-        sb.append(";phase=").append("pillar".equals(mode) ? "pillar" : ("building".equals(mode) ? "building" : ("done".equals(mode) ? "done" : "idle")));
+        sb.append(";phase=").append("building".equals(mode) ? "building" : ("done".equals(mode) ? "done" : "idle"));
         sb.append(";token=").append(token);
         sb.append(";air=").append(air);
         sb.append(";total=").append(hasBox ? (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) : 0);

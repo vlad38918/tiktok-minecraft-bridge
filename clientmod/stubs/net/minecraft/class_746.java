@@ -22,6 +22,26 @@ public class class_746 {
         return 0.0F;
     }
 
+    public float method_36455() {
+        return 0.0F;
+    }
+
+    public class_1656 method_31549() {
+        return null;
+    }
+
+    public void method_5814(double x, double y, double z) {
+    }
+
+    public void method_18800(double x, double y, double z) {
+    }
+
+    public void method_36456(float yaw) {
+    }
+
+    public void method_36457(float pitch) {
+    }
+
     public class_1661 method_31548() {
         return null;
     }
