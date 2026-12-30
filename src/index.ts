@@ -1419,6 +1419,7 @@ class Bridge {
   private autoActiveSince = 0;
   private autoLastTpAt = 0;
   private autoLastError = '';
+  private autoRequestInFlight = false;
   private countdownTimers: NodeJS.Timeout[] = [];
 
   constructor(
@@ -1619,9 +1620,9 @@ class Bridge {
       this.logger.warn(`Failed to save auto-build toggle: ${error_text(error)}`);
     }
     if (enabled) {
-      this.logger.info('Auto-build enabled (human-like mode)');
+      this.logger.info('Auto-build enabled (creative flight mode)');
       this.start_autobuild_timer();
-      this.autobuild_tick();
+      this.request_autobuild('enabled');
     } else {
       this.logger.info('Auto-build disabled');
       this.cancel_autobuild('disabled');
@@ -1662,25 +1663,52 @@ class Bridge {
     this.request_autobuild('round');
   }
 
-  private request_autobuild(reason: string): void {
-    if (!this.autoEnabled || this.game.phase !== 'building') return;
-    const b = this.config.box;
-    const token = `${Date.now().toString(36)}-${++this.autoTokenSeq}`;
-    const line = `BUILD ${token} ${this.config.buildBlock} ${b.minX} ${b.minY} ${b.minZ} ${b.maxX} ${b.maxY} ${b.maxZ}`;
+  private async ensure_streamer_creative(): Promise<void> {
+    if (!this.rcon.connected) return;
+    if (is_placeholder_nick(this.config.streamerNick)) return;
+    const nick = clean_mc_nick(this.config.streamerNick);
+    if (!nick) return;
     try {
-      this.write_autobuild_file(line);
+      const out = await this.rcon.send(`gamemode creative ${nick}`);
+      if (command_failed(out)) this.logger.warn(`Auto-build gamemode creative: ${out.trim()}`);
     } catch (error) {
-      this.autoActiveToken = '';
-      this.autoActiveSince = 0;
-      this.logger.warn(`Auto-build command file write failed: ${error_text(error)}`);
-      return;
+      this.logger.warn(`Auto-build gamemode creative failed: ${error_text(error)}`);
     }
-    this.autoActiveToken = token;
-    this.autoActiveSince = Date.now();
-    this.autoLastError = '';
-    this.logger.info(`Auto-build requested (${reason}): token=${token} box=${b.minX},${b.minY},${b.minZ}..${b.maxX},${b.maxY},${b.maxZ} block=${this.config.buildBlock}`);
-    if (this.config.autobuild.teleportStreamer && this.game.filled === 0) {
-      void this.teleport_streamer_to_box(false);
+  }
+
+  private request_autobuild(reason: string): void {
+    void this.request_autobuild_async(reason);
+  }
+
+  private async request_autobuild_async(reason: string): Promise<void> {
+    if (!this.autoEnabled || this.game.phase !== 'building') return;
+    if (this.autoRequestInFlight) return;
+    this.autoRequestInFlight = true;
+    try {
+      // Creative flight is required before the client mod receives BUILD: the builder hovers and
+      // places blocks from the air, so the server must put the streamer into creative first.
+      await this.ensure_streamer_creative();
+      if (!this.autoEnabled || this.game.phase !== 'building') return;
+      const b = this.config.box;
+      const token = `${Date.now().toString(36)}-${++this.autoTokenSeq}`;
+      const line = `BUILD ${token} ${this.config.buildBlock} ${b.minX} ${b.minY} ${b.minZ} ${b.maxX} ${b.maxY} ${b.maxZ}`;
+      try {
+        this.write_autobuild_file(line);
+      } catch (error) {
+        this.autoActiveToken = '';
+        this.autoActiveSince = 0;
+        this.logger.warn(`Auto-build command file write failed: ${error_text(error)}`);
+        return;
+      }
+      this.autoActiveToken = token;
+      this.autoActiveSince = Date.now();
+      this.autoLastError = '';
+      this.logger.info(`Auto-build requested (${reason}): token=${token} box=${b.minX},${b.minY},${b.minZ}..${b.maxX},${b.maxY},${b.maxZ} block=${this.config.buildBlock}`);
+      if (this.config.autobuild.teleportStreamer && this.game.filled === 0) {
+        void this.teleport_streamer_to_box(false);
+      }
+    } finally {
+      this.autoRequestInFlight = false;
     }
   }
 
