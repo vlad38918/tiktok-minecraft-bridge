@@ -554,7 +554,11 @@ class SpawnQueue {
         if (gen !== this.generation) return;
       }
 
-      const command = this.build_command(job);
+      const point = job.kind === 'tnt' || job.kind === 'creeper'
+        ? await this.player_near_point()
+        : this.random_point();
+      if (gen !== this.generation) return;
+      const command = this.build_command(job, point);
       try {
         await this.rcon.send(command);
         if (job.kind === 'tnt') this.tntTimes.push(Date.now());
@@ -583,8 +587,55 @@ class SpawnQueue {
     };
   }
 
-  private build_command(job: SpawnJob): string {
-    const p = this.random_point();
+  private async player_pos(): Promise<{ x: number; y: number; z: number } | null> {
+    if (is_placeholder_nick(this.cfg.streamerNick)) return null;
+    const nick = clean_mc_nick(this.cfg.streamerNick);
+    if (!nick) return null;
+    try {
+      const out = await this.rcon.send(`data get entity ${nick} Pos`);
+      const match = /\[\s*(-?\d+(?:\.\d+)?)[dDfF]?\s*,\s*(-?\d+(?:\.\d+)?)[dDfF]?\s*,\s*(-?\d+(?:\.\d+)?)[dDfF]?\s*\]/.exec(out);
+      if (!match) return null;
+      const x = Number(match[1]);
+      const y = Number(match[2]);
+      const z = Number(match[3]);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+      return { x, y, z };
+    } catch {
+      return null;
+    }
+  }
+
+  // TNT and creepers spawn 2-3 blocks around the player, never below playerY - 1, clamped to the box.
+  private near_player_point(px: number, py: number, pz: number): { x: number; y: number; z: number } {
+    const b = this.cfg.box;
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 2 + Math.random();
+    const x = Math.max(b.minX + 0.5, Math.min(b.maxX + 0.5, px + Math.cos(angle) * radius));
+    const z = Math.max(b.minZ + 0.5, Math.min(b.maxZ + 0.5, pz + Math.sin(angle) * radius));
+    const lowY = Math.max(b.minY, py - 1);
+    const highY = Math.min(b.maxY + 0.99, py + 1);
+    const y = lowY <= highY
+      ? lowY + Math.random() * (highY - lowY)
+      : Math.max(b.minY, Math.min(b.maxY + 0.99, py));
+    return { x, y, z };
+  }
+
+  private box_center_point(): { x: number; y: number; z: number } {
+    const b = this.cfg.box;
+    return {
+      x: (b.minX + b.maxX) / 2 + 0.5,
+      y: b.minY + 0.5,
+      z: (b.minZ + b.maxZ) / 2 + 0.5,
+    };
+  }
+
+  private async player_near_point(): Promise<{ x: number; y: number; z: number }> {
+    const pos = await this.player_pos();
+    if (pos) return this.near_player_point(pos.x, pos.y, pos.z);
+    return this.box_center_point();
+  }
+
+  private build_command(job: SpawnJob, p: { x: number; y: number; z: number }): string {
     switch (job.kind) {
       case 'tnt':
         return `summon minecraft:tnt ${format_number(p.x)} ${format_number(p.y)} ${format_number(p.z)} {Fuse:${clamp_int(this.cfg.spawn.tntFuseTicks, 1, 200)}}`;
