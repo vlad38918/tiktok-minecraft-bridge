@@ -72,6 +72,10 @@ function clean_nickname(value: unknown): string {
   return clean_text(value, 32).replace(/["'\\]/g, '') || 'Зритель';
 }
 
+function expand_env_path(value: string): string {
+  return value.replace(/%([^%]+)%/g, (match, name: string) => process.env[name] ?? match);
+}
+
 function json_text(text: string): string {
   return JSON.stringify({ text });
 }
@@ -168,6 +172,14 @@ interface Config {
   chat: { triggers: string[]; cooldownSeconds: number; tnt: number };
   gifts: GiftTier[];
   tiktok: { reconnectMinMs: number; reconnectMaxMs: number };
+  autobuild: {
+    enabled: boolean;
+    cmdFile: string;
+    statusFile: string;
+    teleportStreamer: boolean;
+    retrySeconds: number;
+    statusFreshSeconds: number;
+  };
 }
 
 function validate_gift_tiers(raw: unknown): GiftTier[] {
@@ -243,6 +255,21 @@ function validate_config(raw: Config): Config {
   if (!Number.isFinite(raw.spawn.tntPerSecond) || raw.spawn.tntPerSecond < 1 || raw.spawn.tntPerSecond > 20) throw new Error('spawn.tntPerSecond must be 1..20.');
   if (!Number.isFinite(raw.spawn.waveDelayMs) || raw.spawn.waveDelayMs < 0) throw new Error('spawn.waveDelayMs must be >= 0.');
   if (!raw.tiktok || raw.tiktok.reconnectMinMs < 500 || raw.tiktok.reconnectMaxMs < raw.tiktok.reconnectMinMs) throw new Error('tiktok reconnect range is invalid.');
+  const autoRaw = (((raw as Partial<Config>).autobuild ?? {}) as Partial<Config['autobuild']>);
+  const autoCmd = typeof autoRaw.cmdFile === 'string' && autoRaw.cmdFile.trim() ? autoRaw.cmdFile.trim() : '%APPDATA%\\.minecraft\\tiktokbox_autobuild.cmd';
+  const autoStatus = typeof autoRaw.statusFile === 'string' && autoRaw.statusFile.trim() ? autoRaw.statusFile.trim() : '%APPDATA%\\.minecraft\\tiktokbox_autobuild.status';
+  const autoRetry = Number(autoRaw.retrySeconds ?? 10);
+  const autoFresh = Number(autoRaw.statusFreshSeconds ?? 15);
+  if (!Number.isFinite(autoRetry) || autoRetry < 2 || autoRetry > 120) throw new Error('autobuild.retrySeconds must be in 2..120.');
+  if (!Number.isFinite(autoFresh) || autoFresh < 3 || autoFresh > 120) throw new Error('autobuild.statusFreshSeconds must be in 3..120.');
+  raw.autobuild = {
+    enabled: Boolean(autoRaw.enabled),
+    cmdFile: autoCmd,
+    statusFile: autoStatus,
+    teleportStreamer: autoRaw.teleportStreamer === undefined ? true : Boolean(autoRaw.teleportStreamer),
+    retrySeconds: autoRetry,
+    statusFreshSeconds: autoFresh,
+  };
   raw.gifts = validate_gift_tiers(raw.gifts);
   return raw;
 }
@@ -596,6 +623,7 @@ interface GameHooks {
   onBroken: () => void;
   onWin: (wins: number) => void;
   onReset: () => void;
+  onStop: () => void;
 }
 
 class GameEngine {
@@ -641,6 +669,11 @@ class GameEngine {
     this.clear_hold_timer();
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = null;
+    try {
+      this.hooks.onStop();
+    } catch {
+      // Shutdown hooks must never block stopping the game loop.
+    }
   }
 
   private compute_buffer(): BoxVolume {
@@ -1216,6 +1249,34 @@ function extract_viewers(source: any): number | null {
 // Bridge: event mapping, likes, chat cooldown, Minecraft announcements, state
 // ---------------------------------------------------------------------------
 
+interface AutobuildStatusFile {
+  state?: string;
+  phase?: string;
+  token?: string;
+  air?: number;
+  total?: number;
+  msg?: string;
+  x?: number;
+  y?: number;
+  z?: number;
+  ts?: number;
+}
+
+interface AutobuildState {
+  enabled: boolean;
+  state: 'off' | 'waiting_phase' | 'starting' | 'waiting_client' | 'building' | 'pillar' | 'done' | 'error' | 'idle';
+  modState: string;
+  modMsg: string;
+  token: string;
+  air: number | null;
+  total: number | null;
+  x: number | null;
+  y: number | null;
+  z: number | null;
+  statusAgeMs: number | null;
+  fresh: boolean;
+}
+
 interface PublicState {
   phase: Phase;
   filled: number;
@@ -1244,6 +1305,7 @@ interface PublicState {
   streamerNick: string;
   buildBlock: string;
   spawnQueue: number;
+  autobuild: AutobuildState;
   serverNow: number;
   logs: string[];
 }
@@ -1299,6 +1361,14 @@ class Bridge {
   private giveTimer: NodeJS.Timeout | null = null;
   private starterDone = false;
   private notificationSeq = 0;
+  private autoEnabled: boolean;
+  private autoTimer: NodeJS.Timeout | null = null;
+  private autoTokenSeq = 0;
+  private autoActiveToken = '';
+  private autoActiveSince = 0;
+  private autoLastTpAt = 0;
+  private autoLastError = '';
+  private countdownTimers: NodeJS.Timeout[] = [];
 
   constructor(
     config: Config,
@@ -1317,8 +1387,13 @@ class Bridge {
     this.spawn = spawn;
     this.game = game;
     this.tiktok = tiktok;
+    this.autoEnabled = Boolean(config.autobuild.enabled);
     if (is_placeholder_nick(config.streamerNick)) {
       this.logger.warn('streamerNick is not configured (placeholder left); block giving and streamer effects are disabled.');
+    }
+    if (this.autoEnabled) {
+      this.start_autobuild_timer();
+      this.logger.info('Auto-build enabled from config (human-like mode)');
     }
   }
 
@@ -1352,6 +1427,7 @@ class Bridge {
       streamerNick: this.config.streamerNick,
       buildBlock: this.config.buildBlock,
       spawnQueue: this.spawn.pending,
+      autobuild: this.get_autobuild_state(),
       serverNow: Date.now(),
       logs: this.logger.lines.slice(-30),
     };
@@ -1398,6 +1474,7 @@ class Bridge {
     if (this.config.giveBlocksOnStart && !this.starterDone && !is_placeholder_nick(this.config.streamerNick)) {
       this.request_give_blocks('Starter kit');
     }
+    this.autobuild_tick();
     this.broadcast_state();
   }
 
@@ -1461,42 +1538,323 @@ class Bridge {
     if (this.givePending && !this.giveTimer) void this.process_pending_give();
   }
 
+  // --- Auto-build (human-like Baritone companion mod) ----------------------
+
+  private autobuild_cmd_path(): string {
+    return path.resolve(expand_env_path(this.config.autobuild.cmdFile));
+  }
+
+  private autobuild_status_path(): string {
+    return path.resolve(expand_env_path(this.config.autobuild.statusFile));
+  }
+
+  private start_autobuild_timer(): void {
+    if (this.autoTimer) return;
+    this.autoTimer = setInterval(() => this.autobuild_tick(), 1000);
+    this.autoTimer.unref?.();
+  }
+
+  private stop_autobuild_timer(): void {
+    if (this.autoTimer) clearInterval(this.autoTimer);
+    this.autoTimer = null;
+  }
+
+  set_autobuild(enabled: boolean): void {
+    this.autoEnabled = enabled;
+    this.config.autobuild.enabled = enabled;
+    try {
+      save_config(this.config);
+    } catch (error) {
+      this.logger.warn(`Failed to save auto-build toggle: ${error_text(error)}`);
+    }
+    if (enabled) {
+      this.logger.info('Auto-build enabled (human-like mode)');
+      this.start_autobuild_timer();
+      this.autobuild_tick();
+    } else {
+      this.logger.info('Auto-build disabled');
+      this.cancel_autobuild('disabled');
+      this.stop_autobuild_timer();
+    }
+    this.broadcast_state();
+  }
+
+  private autobuild_tick(): void {
+    if (!this.autoEnabled) return;
+    if (this.game.phase !== 'building') {
+      if (this.autoActiveToken) this.cancel_autobuild(`phase_${this.game.phase}`);
+      return;
+    }
+    const status = this.read_autobuild_status();
+    const now = Date.now();
+    const freshMs = this.config.autobuild.statusFreshSeconds * 1000;
+    const fresh = Boolean(status && typeof status.ts === 'number' && now - status.ts <= freshMs);
+    if (this.autoActiveToken) {
+      if (fresh && status && status.token === this.autoActiveToken) {
+        if (status.state === 'error' && (status.msg ?? '') !== this.autoLastError) {
+          this.autoLastError = status.msg ?? '';
+          this.logger.warn(`Auto-build client error: ${status.msg ?? 'unknown'}`);
+        }
+        if (this.config.autobuild.teleportStreamer && this.game.filled === 0 && (status.state === 'waiting' || status.state === 'idle')) {
+          void this.teleport_streamer_to_box(true);
+        }
+        return;
+      }
+      if (now - this.autoActiveSince < this.config.autobuild.retrySeconds * 1000) {
+        if (this.config.autobuild.teleportStreamer && this.game.filled === 0) {
+          void this.teleport_streamer_to_box(true);
+        }
+        return;
+      }
+      this.logger.warn(`Auto-build client did not answer for token ${this.autoActiveToken}; re-requesting`);
+    }
+    this.request_autobuild('round');
+  }
+
+  private request_autobuild(reason: string): void {
+    if (!this.autoEnabled || this.game.phase !== 'building') return;
+    const b = this.config.box;
+    const token = `${Date.now().toString(36)}-${++this.autoTokenSeq}`;
+    const line = `BUILD ${token} ${this.config.buildBlock} ${b.minX} ${b.minY} ${b.minZ} ${b.maxX} ${b.maxY} ${b.maxZ}`;
+    try {
+      this.write_autobuild_file(line);
+    } catch (error) {
+      this.autoActiveToken = '';
+      this.autoActiveSince = 0;
+      this.logger.warn(`Auto-build command file write failed: ${error_text(error)}`);
+      return;
+    }
+    this.autoActiveToken = token;
+    this.autoActiveSince = Date.now();
+    this.autoLastError = '';
+    this.logger.info(`Auto-build requested (${reason}): token=${token} box=${b.minX},${b.minY},${b.minZ}..${b.maxX},${b.maxY},${b.maxZ} block=${this.config.buildBlock}`);
+    if (this.config.autobuild.teleportStreamer && this.game.filled === 0) {
+      void this.teleport_streamer_to_box(false);
+    }
+  }
+
+  private cancel_autobuild(reason: string): void {
+    const token = this.autoActiveToken;
+    this.autoActiveToken = '';
+    this.autoActiveSince = 0;
+    this.autoLastError = '';
+    const line = `CANCEL ${token || 'all'} ${Date.now().toString(36)}`;
+    try {
+      this.write_autobuild_file(line);
+    } catch (error) {
+      this.logger.warn(`Auto-build cancel write failed (${reason}): ${error_text(error)}`);
+    }
+  }
+
+  private write_autobuild_file(line: string): void {
+    const file = this.autobuild_cmd_path();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, `${line}\n`, 'utf8');
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      fs.copyFileSync(tmp, file);
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
+  private read_autobuild_status(): AutobuildStatusFile | null {
+    try {
+      const file = this.autobuild_status_path();
+      if (!fs.existsSync(file)) return null;
+      const raw = fs.readFileSync(file, 'utf8');
+      const result: AutobuildStatusFile = {};
+      for (const part of raw.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq <= 0) continue;
+        const key = part.slice(0, eq).trim();
+        const value = part.slice(eq + 1).trim();
+        switch (key) {
+          case 'state': result.state = value; break;
+          case 'phase': result.phase = value; break;
+          case 'token': result.token = value; break;
+          case 'msg': result.msg = value; break;
+          case 'air': { const n = Number(value); if (Number.isFinite(n)) result.air = n; break; }
+          case 'total': { const n = Number(value); if (Number.isFinite(n)) result.total = n; break; }
+          case 'x': { const n = Number(value); if (Number.isFinite(n)) result.x = n; break; }
+          case 'y': { const n = Number(value); if (Number.isFinite(n)) result.y = n; break; }
+          case 'z': { const n = Number(value); if (Number.isFinite(n)) result.z = n; break; }
+          case 'ts': { const n = Number(value); if (Number.isFinite(n)) result.ts = n; break; }
+          default: break;
+        }
+      }
+      return result;
+    } catch {
+      return null;
+    }
+  }
+
+  private async teleport_streamer_to_box(silent: boolean): Promise<void> {
+    if (!this.rcon.connected) return;
+    const now = Date.now();
+    if (now - this.autoLastTpAt < 3000) return;
+    this.autoLastTpAt = now;
+    if (is_placeholder_nick(this.config.streamerNick)) return;
+    const nick = clean_mc_nick(this.config.streamerNick);
+    if (!nick) return;
+    const b = this.config.box;
+    const x = (b.minX + b.maxX) / 2;
+    const z = (b.minZ + b.maxZ) / 2;
+    try {
+      const out = await this.rcon.send(`tp ${nick} ${x} ${b.minY} ${z} 0 0`);
+      if (command_failed(out)) {
+        if (!silent && !/No player/i.test(out)) this.logger.warn(`Auto-build teleport: ${out.trim()}`);
+      } else if (!silent) {
+        this.logger.info(`Auto-build teleport: ${nick} -> ${x}, ${b.minY}, ${z}`);
+      }
+    } catch (error) {
+      if (!silent) this.logger.warn(`Auto-build teleport failed: ${error_text(error)}`);
+    }
+  }
+
+  private get_autobuild_state(): AutobuildState {
+    const enabled = this.autoEnabled;
+    const status = enabled ? this.read_autobuild_status() : null;
+    const now = Date.now();
+    const freshMs = this.config.autobuild.statusFreshSeconds * 1000;
+    const age = status && typeof status.ts === 'number' ? Math.max(0, Math.round(now - status.ts)) : null;
+    const fresh = Boolean(status && age !== null && age <= freshMs);
+    const matching = Boolean(fresh && status && status.token && this.autoActiveToken && status.token === this.autoActiveToken);
+    let state: AutobuildState['state'] = 'off';
+    if (enabled) {
+      if (this.game.phase !== 'building') state = 'waiting_phase';
+      else if (!this.autoActiveToken) state = 'idle';
+      else if (matching && status) {
+        const modState = status.state ?? '';
+        if (modState === 'building') state = 'building';
+        else if (modState === 'pillar') state = 'pillar';
+        else if (modState === 'done') state = 'done';
+        else if (modState === 'error') state = 'error';
+        else state = 'starting';
+      } else {
+        state = now - this.autoActiveSince > 3000 ? 'waiting_client' : 'starting';
+      }
+    }
+    return {
+      enabled,
+      state,
+      modState: fresh && status?.state ? clean_text(status.state, 24) : '',
+      modMsg: fresh && status?.msg ? clean_text(status.msg, 64) : '',
+      token: this.autoActiveToken,
+      air: fresh && typeof status?.air === 'number' ? status.air : null,
+      total: fresh && typeof status?.total === 'number' ? status.total : null,
+      x: fresh && typeof status?.x === 'number' ? status.x : null,
+      y: fresh && typeof status?.y === 'number' ? status.y : null,
+      z: fresh && typeof status?.z === 'number' ? status.z : null,
+      statusAgeMs: age,
+      fresh: Boolean(fresh && matching),
+    };
+  }
+
   // --- Game hooks ---------------------------------------------------------
 
+  // Paper runs RCON commands at the world spawn, so "~ ~ ~" in playsound is out of earshot
+  // of the arena and the client only prints "The sound is too far away to be heard".
+  // Every sound is anchored at the box center instead; volume 4 keeps it audible within 64 blocks.
+  private sound_origin(): string {
+    const b = this.config.box;
+    const x = ((b.minX + b.maxX + 1) / 2).toFixed(1);
+    const y = ((b.minY + b.maxY + 1) / 2).toFixed(1);
+    const z = ((b.minZ + b.maxZ + 1) / 2).toFixed(1);
+    return `${x} ${y} ${z}`;
+  }
+
   async on_hold_start(): Promise<void> {
+    this.cancel_autobuild('hold_start');
     const sec = this.config.holdSeconds;
     try {
-      await this.rcon.send('title @a times 5 40 10');
-      await this.rcon.send(`title @a title ${JSON.stringify({ text: 'КОРОБКА ЗАСТРОЕНА!', color: 'green', bold: true })}`);
-      await this.rcon.send(`title @a subtitle ${JSON.stringify({ text: `Удержи её ${sec} секунд!`, color: 'yellow' })}`);
       await this.rcon.send(`tellraw @a ${JSON.stringify({ text: `[TikTok Box] Коробка застроена! Держись ${sec} секунд!`, color: 'green' })}`);
-      await this.rcon.send('playsound minecraft:block.note_block.bell master @a ~ ~ ~ 1 1.2');
+      await this.rcon.send(`playsound minecraft:block.note_block.bell master @a ${this.sound_origin()} 4 1.2`);
     } catch (error) {
       this.logger.warn(`Hold start sound/title failed: ${error_text(error)}`);
     }
+    this.start_hold_countdown();
   }
 
   on_broken(): void {
     const filled = this.game.filled;
     const air = this.game.air;
+    this.clear_countdown();
     this.hub.broadcast({ type: 'broken', filled, air, at: Date.now() });
     this.mc_commands([
-      'playsound minecraft:entity.item.break master @a ~ ~ ~ 1 0.6',
+      `playsound minecraft:entity.item.break master @a ${this.sound_origin()} 4 0.6`,
+      'title @a times 0 30 8',
+      `title @a title ${JSON.stringify({ text: 'СЛОМАНО!', color: 'red', bold: true })}`,
+      `title @a subtitle ${JSON.stringify({ text: 'Таймер сброшен — дострой коробку!', color: 'gold' })}`,
       `title @a actionbar ${JSON.stringify({ text: 'СЛОМАНО! Таймер сброшен', color: 'red', bold: true })}`,
     ]);
+    if (this.autoEnabled && this.game.phase === 'building') {
+      this.request_autobuild('broken');
+    }
   }
 
   on_win(wins: number): void {
+    this.clear_countdown();
+    this.cancel_autobuild('win');
     this.hub.broadcast({ type: 'win', wins, at: Date.now() });
     this.notify({ kind: 'win', nickname: 'СТРИМЕР', avatar: '', text: `ПОБЕДА! Коробка устояла! Побед: ${wins}` });
     void this.play_win_effects(wins);
   }
 
   on_reset(): void {
+    this.clear_countdown();
     this.broadcast_state();
     if (this.config.giveBlocksOnReset && !is_placeholder_nick(this.config.streamerNick)) {
       this.request_give_blocks('Round reset');
     }
+    if (this.autoEnabled && this.game.phase === 'building') {
+      this.request_autobuild('reset');
+    }
+  }
+
+  on_stop(): void {
+    this.clear_countdown();
+    this.cancel_autobuild('stop');
+    this.stop_autobuild_timer();
+  }
+
+  private start_hold_countdown(): void {
+    this.clear_countdown();
+    const sec = Math.max(1, Math.round(this.config.holdSeconds));
+    const emit = (remaining: number): void => {
+      const color = remaining <= 5 ? 'red' : remaining <= 10 ? 'gold' : 'yellow';
+      const subtitle = remaining === sec
+        ? `КОРОБКА ЗАСТРОЕНА! Удержи её ${sec} секунд!`
+        : remaining <= 0
+          ? 'ВРЕМЯ ВЫШЛО!'
+          : remaining <= 5
+            ? 'ДЕРЖИ КОРОБКУ! ЕЩЁ ЧУТЬ-ЧУТЬ!'
+            : 'УДЕРЖИ КОРОБКУ!';
+      this.mc_commands([
+        'title @a times 0 24 4',
+        `title @a title ${JSON.stringify({ text: String(remaining), color, bold: true })}`,
+        `title @a subtitle ${JSON.stringify({ text: subtitle, color: remaining <= 5 ? 'red' : 'gold', bold: true })}`,
+        `title @a actionbar ${JSON.stringify({ text: `УДЕРЖИ КОРОБКУ: ${remaining} / ${sec}`, color, bold: true })}`,
+        `playsound minecraft:block.note_block.hat master @a ${this.sound_origin()} 4 1`,
+      ]);
+    };
+    emit(sec);
+    for (let elapsed = 1; elapsed <= sec; elapsed += 1) {
+      const remaining = sec - elapsed;
+      const timer = setTimeout(() => {
+        this.countdownTimers = this.countdownTimers.filter((item) => item !== timer);
+        if (remaining > 0 && this.game.phase !== 'holding') return;
+        emit(remaining);
+      }, elapsed * 1000);
+      timer.unref?.();
+      this.countdownTimers.push(timer);
+    }
+  }
+
+  private clear_countdown(): void {
+    for (const timer of this.countdownTimers) clearTimeout(timer);
+    this.countdownTimers = [];
   }
 
   private async play_win_effects(wins: number): Promise<void> {
@@ -1506,8 +1864,8 @@ class Bridge {
       `title @a title ${JSON.stringify({ text: 'ПОБЕДА СТРИМЕРА!', color: 'gold', bold: true })}`,
       `title @a subtitle ${JSON.stringify({ text: 'Коробка устояла! +1 победа', color: 'yellow' })}`,
       `tellraw @a ${JSON.stringify({ text: `[TikTok Box] Победа стримера! Побед: ${wins}`, color: 'gold', bold: true })}`,
-      'playsound minecraft:entity.player.levelup master @a ~ ~ ~ 1 1',
-      'playsound minecraft:entity.firework_rocket.launch master @a ~ ~ ~ 1 1',
+      `playsound minecraft:entity.player.levelup master @a ${this.sound_origin()} 4 1`,
+      `playsound minecraft:entity.firework_rocket.launch master @a ${this.sound_origin()} 4 1`,
     ];
     const colors = '16733525,16755200,16711680,255,16776960';
     for (let i = 0; i < 6; i += 1) {
@@ -1554,21 +1912,22 @@ class Bridge {
       text: `${giftName} ×${repeatCount} • ${coins} монет → ${summary}`,
     });
 
-    if (tier.title) {
-      const title = JSON.stringify({ text: user.nickname, color: 'gold', bold: true });
-      const subtitle = JSON.stringify({ text: `дарит ${giftName} ×${repeatCount} — ${summary}!`, color: 'yellow' });
-      this.mc_commands([
-        'title @a times 5 50 10',
-        `title @a title ${title}`,
-        `title @a subtitle ${subtitle}`,
-        `tellraw @a ${JSON.stringify({ text: `[TikTok] ${user.nickname} дарит ${giftName} ×${repeatCount} — ${summary}!`, color: 'gold' })}`,
-        'playsound minecraft:entity.ender_dragon.growl master @a ~ ~ ~ 0.6 1.4',
-      ]);
-    } else if (coins >= 5) {
-      this.mc_commands([
-        `tellraw @a ${JSON.stringify({ text: `[TikTok] ${user.nickname}: ${giftName} ×${repeatCount} → ${summary}`, color: 'yellow' })}`,
-      ]);
+    const isMega = tier.title;
+    const titleColor = isMega ? 'gold' : 'aqua';
+    const titleJson = JSON.stringify({ text: user.nickname, color: titleColor, bold: true });
+    const subtitleJson = JSON.stringify({ text: `${giftName} ×${repeatCount} (${coins} монет) → ${summary}!`, color: isMega ? 'gold' : 'yellow', bold: true });
+    const commands = [
+      `title @a times 4 ${isMega ? 60 : 36} 8`,
+      `title @a title ${titleJson}`,
+      `title @a subtitle ${subtitleJson}`,
+      `tellraw @a ${JSON.stringify({ text: `[TikTok] ${user.nickname} дарит ${giftName} ×${repeatCount} (${coins} монет) → ${summary}!`, color: isMega ? 'gold' : 'yellow' })}`,
+    ];
+    if (isMega) {
+      commands.push(`playsound minecraft:entity.ender_dragon.growl master @a ${this.sound_origin()} 4 1.4`);
+    } else {
+      commands.push(`playsound minecraft:block.note_block.pling master @a ${this.sound_origin()} 4 1.2`);
     }
+    this.mc_commands(commands);
     this.broadcast_state();
   }
 
@@ -1717,6 +2076,12 @@ class Bridge {
         this.spawn.enqueue_tnt(20, { waves: 4, delayMs: this.config.spawn.waveDelayMs });
         this.broadcast_state();
         return { message: '20 TNT поставлены в очередь (4 волны).' };
+      case 'autobuild-on':
+        this.set_autobuild(true);
+        return { message: 'Авто-застройка включена (режим человека).' };
+      case 'autobuild-off':
+        this.set_autobuild(false);
+        return { message: 'Авто-застройка выключена.' };
       default:
         throw new Error(`Unknown action: ${action}`);
     }
@@ -1751,7 +2116,23 @@ function setup_http(app: express.Express, bridge: Bridge): void {
       blocksPerRound: c.blocksPerRound,
       autoClearOnWin: c.autoClearOnWin,
       box: c.box,
+      autobuild: {
+        enabled: c.autobuild.enabled,
+        teleportStreamer: c.autobuild.teleportStreamer,
+        retrySeconds: c.autobuild.retrySeconds,
+        statusFreshSeconds: c.autobuild.statusFreshSeconds,
+      },
     });
+  });
+
+  app.post('/api/autobuild', (req, res) => {
+    try {
+      const enabled = Boolean(req.body?.enabled);
+      bridge.set_autobuild(enabled);
+      res.json({ ok: true, enabled, state: bridge.get_state() });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error_text(error), state: bridge.get_state() });
+    }
   });
 
   app.post('/api/tiktok/connect', (req, res) => {
@@ -1822,6 +2203,7 @@ async function main(): Promise<void> {
     onBroken: () => bridge?.on_broken(),
     onWin: (wins) => bridge?.on_win(wins),
     onReset: () => bridge?.on_reset(),
+    onStop: () => bridge?.on_stop(),
   });
   const tiktok = new TikTokService(config, logger, {
     onGift: (data) => bridge?.on_gift(data),

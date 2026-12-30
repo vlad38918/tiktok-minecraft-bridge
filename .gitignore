@@ -7,3 +7,5 @@ test-*.log
 npm-debug.log*
 logs/
 plugin/glass-shell-guard/build/
+clientmod/build/
+clientmod/stubs-build/

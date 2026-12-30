@@ -23,8 +23,9 @@ TikTok LIVE ──(tiktok-live-connector)──► Node.js-мост ──(RCON 
 | Подарок за 2–4 монеты | 2 TNT |
 | Подарок за 5–30 монет | 5 TNT + 1 крипер |
 | Подарок за 31–99 монет | 12 TNT + 2 крипера + 1 огненный шар |
-| Подарок за 100+ монет | 20 TNT волнами + 3 крипера + 2 огненных шара + `/title` с ником дарителя |
-| Каждые 100 лайков | по очереди: 1 TNT → эффект `mining_fatigue`/`slowness` на 5 сек |
+| Подарок за 100+ монет | 20 TNT волнами + 3 крипера + 2 огненных шара + рёв дракона |
+| **Любой подарок** (даже за 1 монету) | большой `/title` + `/subtitle` с ником дарителя, названием подарка, количеством и сводкой TNT |
+| Каждые 100 лайков | 1 TNT |
 | Подписка (follow) | зомби с ником подписчика внутри коробки |
 | Репост (share) | 1 TNT |
 | Чат: `!tnt` или `!boom` | 1 TNT (кулдаун 15 секунд на зрителя) |
@@ -36,23 +37,34 @@ TikTok LIVE ──(tiktok-live-connector)──► Node.js-мост ──(RCON 
 
 1. **Строительство.** Внутри коробки 10×10×10 (1000 блоков) считается воздух каждые 0,5 секунды.
    Пока есть воздух — в оверлее и в админке растёт шкала `ЗАСТРОЕНО: 840 / 1000 (84%)`.
-2. **Коробка застроена (100%).** Запускается таймер удержания **15.0 сек**: звук, `/title`, сообщение в чат,
-   в оверлее — большие цифры обратного отсчёта.
-3. **Сломан блок во время удержания.** Таймер мгновенно сбрасывается, в игре и на оверлее вспыхивает
-   красное `СЛОМАНО!`, шкала возвращается к прогрессу стройки. Как только коробка снова целая — отсчёт
+2. **Коробка застроена (100%).** Запускается таймер удержания **15.0 сек**: звук колокола, сообщение в чат,
+   в оверлее — большие цифры обратного отсчёта. В игре каждую секунду идёт цепочка `15 → 14 → … → 0`:
+   крупный `/title` с числом, `/subtitle` («УДЕРЖИ КОРОБКУ!», с 5 сек — красный «ДЕРЖИ КОРОБКУ!»),
+   `/actionbar` и тикающий звук `block.note_block.hat` (`playsound ... master @a ~ ~ ~ 1 1`).
+3. **Сломан блок во время удержания.** Таймер мгновенно сбрасывается (все таймеры цепочки очищаются),
+   в игре вспыхивает красный `/title` `§cСЛОМАНО!` и `actionbar`, на оверлее — красная вспышка `СЛОМАНО!`
+   и мгновенная замена таймера на прогресс `X / 1000`. Как только коробка снова целая — отсчёт
    начинается заново с 15.0.
 4. **15 секунд целой коробки.** Победа стримера: `+1` к счётчику побед, салют из фейерверков, победный звук,
    `title` «ПОБЕДА СТРИМЕРА!». Через 4 секунды коробка автоматически очищается, стримеру выдаются блоки
    на новый раунд, счётчик раундов увеличивается.
 5. **Внешняя оболочка — коробка без крышки.** Каркас из обычного стекла (`minecraft:glass`): дно
    `0 70 0 .. 11 70 11` и 4 стены `0/11 71 .. 80` и `1..10 71 .. 80 0/11`; верхний слой на **Y=81 открыт** —
-   `fill 0 81 0 11 81 11 minecraft:air` (крыши нет). Стекло каркаса **не разрушается взрывами**:
-   микро-плагин Paper `GlassShellGuard` вырезает `GLASS` из списка разрушаемых блоков в `EntityExplodeEvent`
-   и `BlockExplodeEvent`, поэтому TNT, криперы и огненные шары не могут пробить стены и не ломают
-   ландшафт вокруг. Плюс мост каждые 0,5 сек (в цикле опроса) заново заливает дно и стены стеклом и
-   очищает верх в воздух — это чинит каркас, если блок убрали не взрывом (игрок, `/setblock`), и не даёт
-   чему-либо перекрыть открытый верх. Внутренний объём — `1 71 1 .. 10 80 10` (10×10×10 = 1000 блоков),
-   он по-прежнему разрушается.
+   `fill 0 81 0 11 81 11 minecraft:air` (крыши нет). Стекло каркаса **не разрушается взрывами**, а игроки
+   **не получают урона и отбрасывания (knockback)** от взрывов: микро-плагин Paper `GlassShellGuard` вырезает
+   `GLASS` из `EntityExplodeEvent`/`BlockExplodeEvent`, отменяет `EntityDamageEvent` с причиной
+   `BLOCK_EXPLOSION`/`ENTITY_EXPLOSION` для игроков и на следующий тик возвращает игрокам позицию/скорость,
+   если взрыв успел сдвинуть их. TNT, криперы и огненные шары не могут пробить стены и не ломают
+   ландшафт вокруг, но внутри коробки шерсть и мобы взрываются как обычно. Плюс мост каждые 0,5 сек
+   (в цикле опроса) заново заливает дно и стены стеклом и очищает верх в воздух — это чинит каркас,
+   если блок убрали не взрывом. Внутренний объём — `1 71 1 .. 10 80 10` (10×10×10 = 1000 блоков).
+6. **Авто-застройка «режим человека»** (тумблер в админке). Клиентский Fabric-мод `TikTokBoxAutobuild`
+   получает от моста команду через файл `%APPDATA%\.minecraft\tiktokbox_autobuild.cmd` и строит коробку
+   скрытым Baritone: белая шерсть, слоями снизу вверх, с небольшим «человеческим» разбросом
+   (`randomLooking=0.01`), без чата/тостов/подсветки пути. Если Baritone застревает внутри коробки на
+   воздухе — мод сам «достраивает себя столбом» (прыжок + установка блока под ноги) и продолжает стройку.
+   На «СЛОМАНО!»/победе/очистке мост шлёт `CANCEL`, и стройка начинается заново. Статус мода
+   (`building` / `pillar` / `done` / `error`) виден в админке.
 
 ---
 
@@ -65,6 +77,9 @@ TikTok LIVE ──(tiktok-live-connector)──► Node.js-мост ──(RCON 
   добавлять Java в `PATH` вручную не обязательно.
 - **Node.js 22.12 или новее**: <https://nodejs.org/> (нужен для `rcon-client@5`).
 - Клиент Minecraft Java Edition 1.20.4 (подойдёт TLauncher — сервер работает в `online-mode=false`).
+  Для авто-застройки «режим человека» нужен **Fabric Loader 0.17.x для 1.20.4**, `fabric-api 0.97.3+1.20.4`,
+  `baritone-unoptimized-fabric-1.10.4.jar` и `TikTokBoxAutobuild.jar` в папке `mods` (см. раздел 9).
+  Без мода мост работает как обычно, только строит стример сам.
 - Аккаунт TikTok, который ведёт эфир (мост подключается к **@username**, который сейчас в LIVE).
 
 ---
@@ -92,6 +107,11 @@ tiktok-minecraft-bridge/
 │       ├── plugin.yml
 │       ├── GlassShellGuard.jar
 │       └── src/tiktokbox/glassshellguard/GlassShellGuard.java
+├── clientmod/            — клиентский Fabric-мод TikTokBoxAutobuild (мост → Baritone, режим человека)
+│   ├── fabric.mod.json
+│   ├── build.ps1         — компиляция против stub-классов + Baritone + Fabric API, установка в %APPDATA%\.minecraft\mods
+│   ├── src/tiktokbox/autobuild/AutoBuildMod.java, AutoBuild.java
+│   └── stubs/            — compile-only заглушки классов Minecraft (в jar не попадают)
 ├── tools/
 │   ├── version.ps1       — локальное версионирование (snapshot/list/restore/backup/status)
 │   └── hooks/post-commit — авто-тег на каждый коммит
@@ -129,7 +149,7 @@ tiktok-minecraft-bridge/
 > **TLauncher (нелицензионный клиент).** Сервер уже настроен под него: `online-mode=false` — вход без
 > проверки аккаунта Mojang, `enforce-secure-profile=false` — TLauncher 1.20.4 не отключается от сервера
 > из-за отсутствия подписи профиля, `white-list=false`, `prevent-proxy-connections=false`. В TLauncher
-> выберите версию **1.20.4** (Forge/Fabric не нужны, чистый vanilla-клиент), подключение по адресу
+> выберите версию **1.20.4 с Fabric** (для авто-застройки; без неё — обычный vanilla-клиент 1.20.4), подключение по адресу
 > `localhost:25565`. Ник в TLauncher — это и есть `streamerNick` в `config.json`. Скины TLauncher видит
 > только для игроков своего аккаунта TLauncher; на офлайн-сервере остальные видят стандартные скины —
 > на игру это не влияет. Аккаунт TikTok к Minecraft-нику отношения не имеет.
@@ -203,8 +223,11 @@ tiktok-minecraft-bridge/
 1. `D:\MC_TikTok_Server\run.bat` — сервер Minecraft (окно не закрывать).
 2. `tiktok-minecraft-bridge\start.bat` — мост.
 3. Открыть `http://localhost:3000/admin`, ввести `@username` стрима TikTok и нажать **«Подключить»**.
-4. В OBS добавить **Browser Source**: `http://localhost:3000/overlay`, ширина `1920`, высота `1080`
-   (или 1280×720), фон прозрачный, «Shutdown source when not visible» можно включить.
+4. В OBS добавить **Browser Source**: `http://localhost:3000/overlay`, ширина `1080`, высота `1920`
+   (вертикальный формат 9:16; страница сама масштабируется под любой размер источника), фон прозрачный,
+   «Shutdown source when not visible» можно включить.
+5. Для авто-застройки: в админке включить тумблер **«Авто-застройка (режим человека)»** при запущенном
+   клиенте Minecraft с модами (см. раздел 9).
 
 ### Что делает `start.bat`
 
@@ -247,20 +270,26 @@ npm start
     отсчёт 15 секунд (удобно проверить победу, салют и автоочистку без стройки);
   - «Выдать блоки стримеру» — `give <ник> <блок> <blocksPerRound>`;
   - «Тест 1 TNT» / «Тест 20 TNT» — спавн TNT в коробке (20 TNT идут волнами по 4 в секунду).
+- **Авто-застройка (режим человека):** тумблер «Авто-застройка (режим человека)» (сохраняется в `config.json`
+  → `autobuild.enabled`, `/api/autobuild`), статус (`off` / `waiting_phase` / `idle` / `starting` /
+  `waiting_client` / `building` / `pillar` / `done` / `error`), состояние мода, его «воздух», позиция и свежесть
+  статуса. Если клиент Minecraft не запущен или мод не загружен — статус `waiting_client`, ошибок нет.
 - **Подарки:** таблица уровней (мин/макс монет, TNT, криперы, огненные шары, титр) с кнопками
   «Добавить уровень», «Удалить», «Сохранить». После сохранения новые подарки действуют сразу.
 - **Журнал:** последние события (стройка, удержание, слом, победа, подключения, команды).
 
 ## 8. Оверлей `http://localhost:3000/overlay` (OBS Browser Source)
 
+- формат **9:16, 1080×1920** (сцена фиксированного размера, масштабируется под окно/OBS-источник);
 - полностью прозрачный фон (альфа-канал, никаких рамок на весь экран);
-- сверху по центру: шкала `ЗАСТРОЕНО 840 / 1000 (84%)`; при 100% она сменяется крупным таймером `15.0`,
-  который синхронизирован с сервером (мост передаёт `serverNow` и `holdEndsAt`, оверлей учитывает смещение
-  часов, так что цифры совпадают с игровым тиком);
-- при сломе блока во время удержания — красная вспышка `СЛОМАНО!` и возврат к шкале прогресса;
-- счётчик побед стримера, раунд, шкала лайков (`N / 100 до TNT`), статус TikTok;
-- всплывающие карточки событий (подарок/лайки/подписка/репост/победа) с аватаром зрителя; карточки
-  выстраиваются в очередь и исчезают сами.
+- сверху по центру — крупный блок раунда: в стройке заголовок «Застрой коробку 10×10×10», большая надпись
+  `X / 1000` и шкала `ЗАСТРОЕНО: … (…%)`; при 100% шкала сменяется огромным таймером `15.0 → 0.0`
+  (синхронизация через `serverNow`/`holdEndsAt`, с 5 секунд цифры краснеют);
+- при сломе блока во время удержания таймер **мгновенно исчезает** и заменяется прогрессом `X / 1000`,
+  плюс красная вспышка `СЛОМАНО!`; при победе — вспышка `ПОБЕДА СТРИМЕРА!`;
+- счётчик побед стримера (🏆 сверху слева) и шкала лайков (`N / 100 → действие`);
+- ниже крупные карточки дарителей (до 4 одновременно): круглый аватар, плашка типа события, большой ник
+  и строка «подарок ×N (монеты) → TNT/криперы/…»; новые карточки появляются сверху и исчезают сами.
 
 ---
 
@@ -275,7 +304,38 @@ npm start
 | `TikTokService` | обёртка над `tiktok-live-connector`: подключение, реконнект, нормализация событий (gift/like/follow/share/chat) |
 | `Bridge` | связывает TikTok-события с игрой: подарки → тиры, лайки → TNT/эффекты, чат → `!tnt`/`!boom`, уведомления и состояние |
 | `WsHub` | WebSocket `/ws`: состояние (`state`), уведомления (`notification`), слом (`broken`), победа (`win`), лог (`log`) |
-| `setup_http` | статика `public/`, `GET /api/state`, `GET /api/config`, `POST /api/tiktok/connect|disconnect`, `POST /api/gifts`, `POST /api/action/:action` |
+| `setup_http` | статика `public/`, `GET /api/state`, `GET /api/config`, `POST /api/autobuild`, `POST /api/tiktok/connect|disconnect`, `POST /api/gifts`, `POST /api/action/:action` |
+
+### Авто-застройка «режим человека» (`clientmod/` + Baritone)
+
+Мост не умеет двигать игрока (только RCON), поэтому стройку ведёт клиентский мод Fabric, а мост им управляет:
+
+1. В `config.json` → `autobuild`: `enabled`, `cmdFile` (`%APPDATA%\.minecraft\tiktokbox_autobuild.cmd`),
+   `statusFile` (`%APPDATA%\.minecraft\tiktokbox_autobuild.status`), `teleportStreamer` (по умолчанию `true` —
+   в фазе стройки при пустой коробке мост телепортирует стримера на дно `tp <ник> <центр> <minY> <центр> 0 0`),
+   `retrySeconds` (10), `statusFreshSeconds` (15).
+2. Когда тумблер включён и фаза `building`, мост раз в секунду проверяет статус мода и пишет команду
+   `BUILD <token> <blockId> <minX> <minY> <minZ> <maxX> <maxY> <maxZ>` (атомарно, через `.tmp` + rename).
+   Нет свежего ответа с тем же `token` за `retrySeconds` — команда повторяется.
+3. Мод (`TikTokBoxAutobuild`) на `END_CLIENT_TICK` читает `cmdFile`: валидирует блок в хотбаре, выбирает его,
+   вызывает `IBuilderProcess.build("tiktokbox", new FillSchematic(sx, sy, sz, new BlockOptionalMeta(blockId)), pos)`
+   с настройками `buildInLayers=true`, `layerOrder=false` (снизу вверх), `layerHeight=1`, `allowBreak=false`,
+   `allowInventory=true`, `randomLooking=0.01`, отключает рендер пути/цели/выделения и уведомления Baritone.
+4. Если стройка застряла (`noProgressTicks > 60`), игрок стоит внутри коробки на твёрдом блоке, а над головой
+   воздух — мод отменяет путь, входит в режим `pillar`: каждый тик смотрит вверх (`lookBehavior.updateTarget(yaw, 90)`),
+   жмёт `JUMP` + `CLICK_RIGHT` (установка блока под ноги), после приземления на нужную высоту перезапускает Baritone.
+5. Мод пишет статус `state=...;phase=...;token=...;air=...;total=...;msg=...;x=..;y=..;z=..;ts=...`
+   (не чаще раза в 5 тиков). На «СЛОМАНО!», победе, очистке, смене фазы и выключении тумблера мост пишет
+   `CANCEL <token|all>` — мод отменяет Baritone и останавливает ввод.
+6. Сборка и установка мода (нужны JDK 17/21, распакованный `fabric-api`, `fabric-loader` в библиотеках лаунчера и
+   `baritone-unoptimized-fabric-1.10.4.jar`):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File clientmod\build.ps1
+   ```
+   Скрипт собирает `clientmod\build\TikTokBoxAutobuild.jar` и копирует его вместе с Baritone в
+   `%APPDATA%\.minecraft\mods` (`-NoInstall` — только собрать). После установки перезапустите Minecraft.
+7. Проверка: в логе клиента/чате нет ошибок загрузки `tiktokbox_autobuild`, в админке статус переходит в
+   `Строит (Baritone)`, в игре растёт `ЗАСТРОЕНО`.
 
 ### Подсчёт заполненности без модов
 
@@ -301,6 +361,10 @@ npm start
 - `GlassShellGuard` (Paper 1.20.4, `api-version: '1.20'`) слушает `EntityExplodeEvent` (TNT, криперы, огненные
   шары, кровати и т.п.) и `BlockExplodeEvent` (взрывы блоков) с приоритетом `HIGHEST` и удаляет из
   `event.blockList()` все блоки `Material.GLASS`. Шерсть, TNT и мобы внутри коробки взрываются как обычно.
+- Тот же плагин делает игроков иммунными к взрывам: `EntityDamageEvent` (`HIGHEST`, `ignoreCancelled=true`)
+  отменяется для `Player` с причиной `BLOCK_EXPLOSION`/`ENTITY_EXPLOSION`, а `guardPlayers(center)` в радиусе
+  16 блоков запоминает позицию/скорость игроков и на следующем тике возвращает их, если взрыв сдвинул их
+  больше чем на `0.3` блока (отбрасывание/knockback и урон по игроку не проходят; обычные удары мобов — проходят).
 - Второй эшелон — в `GameEngine.poll_once()` перед подсчётом воздуха вызывается `restore_shell()`: те же
   6 `fill`-команд, что и в `build_shell()` (стекло по дну/стенам + `minecraft:air` по верху Y=81). На целом
   каркасе они возвращают `No blocks were filled` (это не ошибка). Так каркас чинится, даже если стекло
@@ -308,7 +372,7 @@ npm start
 - Сборка плагина: `powershell -ExecutionPolicy Bypass -File plugin\glass-shell-guard\build.ps1`
   (класс компилируется `--release 17` против `paper-api-1.20.4-R0.1-SNAPSHOT.jar` и его зависимостей из
   `D:\MC_TikTok_Server\libraries`, готовый `GlassShellGuard.jar` копируется в `D:\MC_TikTok_Server\plugins`).
-- Проверка в логе сервера после перезапуска: `[GlassShellGuard] GlassShellGuard enabled: minecraft:glass is immune to explosions`.
+- Проверка в логе сервера после перезапуска: `[GlassShellGuard] GlassShellGuard enabled: glass is immune to explosions; players take no explosion damage or knockback`.
 
 ### Команды 1.20.4, которые использует мост
 
@@ -322,8 +386,9 @@ npm start
 - огненный шар: `summon minecraft:fireball ... {ExplosionPower:1b,Motion:[...]}`;
 - моб с ником: `summon minecraft:zombie ... {CustomName:'{"text":"..."}',CustomNameVisible:1b,PersistenceRequired:1b}`;
 - фейерверк: `summon minecraft:firework_rocket ... {LifeTime:40,Fireworks:{Flight:1b,Explosions:[...]}}`;
-- тексты: `title @a title|subtitle|actionbar <JSON>`, `tellraw @a <JSON>` (JSON-текст, без компонентов 1.21+);
-- звуки: `playsound minecraft:block.note_block.bell|entity.item.break|entity.player.levelup|entity.firework_rocket.launch|entity.ender_dragon.growl master @a ~ ~ ~ <volume> <pitch>`;
+- `title @a times <in> <stay> <out>`, `title @a title|subtitle|actionbar <JSON>` (крупный таймер 15→0,
+  красный `§cСЛОМАНО!`, `ПОБЕДА СТРИМЕРА!`, каждый подарок), `tellraw @a <JSON>` (JSON-текст, без компонентов 1.21+);
+- звуки: `playsound minecraft:block.note_block.bell|block.note_block.hat|block.note_block.pling|entity.item.break|entity.player.levelup|entity.firework_rocket.launch|entity.ender_dragon.growl master @a ~ ~ ~ <volume> <pitch>` (тик таймера — `block.note_block.hat ... 1 1`);
 - эффекты: `effect give <ник> minecraft:mining_fatigue|slowness 5 0 true`.
 
 ### HTTP API (для отладки)
@@ -335,6 +400,7 @@ npm start
 | POST | `/api/tiktok/connect` | `{"username":"@nick"}` | подключиться к LIVE |
 | POST | `/api/tiktok/disconnect` | `{}` | отключиться |
 | POST | `/api/gifts` | `{"gifts":[...]}` | сохранить уровни подарков |
+| POST | `/api/autobuild` | `{"enabled":true}` | включить/выключить авто-стройку «режим человека» |
 | POST | `/api/action/build-shell` | `{}` | построить каркас 12×12×12 |
 | POST | `/api/action/clear-box` | `{}` | очистить коробку и начать новый раунд |
 | POST | `/api/action/fill-test` | `{}` | заполнить коробку и запустить тест 15 сек |

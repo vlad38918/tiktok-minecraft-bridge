@@ -114,5 +114,13 @@
   "tiktok": {
     "reconnectMinMs": 3000,
     "reconnectMaxMs": 30000
+  },
+  "autobuild": {
+    "enabled": false,
+    "cmdFile": "%APPDATA%\\.minecraft\\tiktokbox_autobuild.cmd",
+    "statusFile": "%APPDATA%\\.minecraft\\tiktokbox_autobuild.status",
+    "teleportStreamer": true,
+    "retrySeconds": 10,
+    "statusFreshSeconds": 15
   }
 }

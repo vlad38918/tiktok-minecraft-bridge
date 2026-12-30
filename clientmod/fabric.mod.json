@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "tiktokbox_autobuild",
+  "version": "1.0.0",
+  "name": "TikTok Box Autobuild",
+  "description": "Companion bridge client for the TikTok Box stream game: drives Baritone in human-like layers and pillars the last block of every layer.",
+  "authors": ["TikTok Box"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["tiktokbox.autobuild.AutoBuildMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.20.4",
+    "java": ">=17",
+    "fabric-api": "*",
+    "baritone": "*"
+  }
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Оверлей — TikTok Box 10×10×10</title>
+  <title>Оверлей 9:16 (1080×1920) — TikTok Box 10×10×10</title>
   <style>
     :root {
       --cyan: #22d3ee;
@@ -12,7 +12,7 @@
       --red: #ef4444;
       --pink: #fb7185;
       --ink: #f8fafc;
-      --shadow: 0 10px 34px rgba(0, 0, 0, .55);
+      --shadow: 0 14px 44px rgba(0, 0, 0, .6);
     }
     * { box-sizing: border-box; }
     html, body {
@@ -27,47 +27,83 @@
       user-select: none;
     }
 
+    /* ---------------- 9:16 stage: 1080 x 1920 (OBS browser source) ---------------- */
+    #stage {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 1080px;
+      height: 1920px;
+      transform-origin: 0 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .hidden { display: none !important; }
+
     /* ---------------- Top-center game widget ---------------- */
     #widget {
-      position: fixed;
-      top: 24px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: min(680px, 92vw);
-      padding: 16px 22px 14px;
-      border-radius: 20px;
-      background: linear-gradient(180deg, rgba(10, 15, 28, .88) 0%, rgba(7, 10, 20, .82) 100%);
-      border: 1px solid rgba(255, 255, 255, .14);
+      position: absolute;
+      top: 96px;
+      left: 40px;
+      width: 1000px;
+      padding: 26px 34px 24px;
+      border-radius: 36px;
+      background: linear-gradient(180deg, rgba(10, 15, 28, .9) 0%, rgba(7, 10, 20, .84) 100%);
+      border: 3px solid rgba(255, 255, 255, .16);
       box-shadow: var(--shadow);
-      backdrop-filter: blur(8px);
+      backdrop-filter: blur(10px);
       text-align: center;
       transition: border-color .25s ease, box-shadow .25s ease;
     }
     body.holding #widget {
-      border-color: rgba(250, 204, 21, .65);
-      box-shadow: 0 0 44px rgba(250, 204, 21, .28), var(--shadow);
+      border-color: rgba(250, 204, 21, .8);
+      box-shadow: 0 0 70px rgba(250, 204, 21, .34), var(--shadow);
+    }
+    body.holding.urgent #widget {
+      border-color: rgba(239, 68, 68, .9);
+      box-shadow: 0 0 80px rgba(239, 68, 68, .45), var(--shadow);
     }
     body.winning #widget {
-      border-color: rgba(52, 211, 153, .75);
-      box-shadow: 0 0 50px rgba(52, 211, 153, .35), var(--shadow);
+      border-color: rgba(52, 211, 153, .85);
+      box-shadow: 0 0 80px rgba(52, 211, 153, .4), var(--shadow);
     }
-    .hidden { display: none !important; }
 
+    /* ---------------- Build progress (shown while building and instantly on break) ---------------- */
     .title {
-      font-size: 17px;
-      font-weight: 800;
-      letter-spacing: 1.6px;
+      font-size: 34px;
+      font-weight: 900;
+      letter-spacing: 3px;
       text-transform: uppercase;
       color: #dbeafe;
-      text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+      text-shadow: 0 3px 10px rgba(0, 0, 0, .65);
+    }
+    .progress-text {
+      margin-top: 10px;
+      font-size: 92px;
+      line-height: 1.02;
+      font-weight: 900;
+      letter-spacing: 1px;
+      color: #f0fdff;
+      text-shadow: 0 4px 16px rgba(0, 0, 0, .7);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .progress-sub {
+      margin-top: 2px;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: #a5f3fc;
+      text-transform: uppercase;
+      font-variant-numeric: tabular-nums;
     }
     .bar {
       position: relative;
-      height: 26px;
-      margin: 11px 0 8px;
+      height: 44px;
+      margin: 20px 0 0;
       border-radius: 99px;
       background: rgba(255, 255, 255, .1);
-      border: 1px solid rgba(255, 255, 255, .16);
+      border: 2px solid rgba(255, 255, 255, .18);
       overflow: hidden;
     }
     #build-fill {
@@ -75,55 +111,47 @@
       width: 0%;
       border-radius: 99px;
       background: linear-gradient(90deg, #0891b2 0%, #22d3ee 55%, #67e8f9 100%);
-      box-shadow: 0 0 18px rgba(34, 211, 238, .65);
+      box-shadow: 0 0 26px rgba(34, 211, 238, .7);
       transition: width .28s ease;
     }
     #build-fill.full {
       background: linear-gradient(90deg, #059669 0%, #34d399 55%, #a7f3d0 100%);
-      box-shadow: 0 0 20px rgba(52, 211, 153, .7);
-    }
-    .progress-text {
-      font-size: 23px;
-      font-weight: 900;
-      letter-spacing: .6px;
-      color: #f0fdff;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, .65);
-      font-variant-numeric: tabular-nums;
+      box-shadow: 0 0 28px rgba(52, 211, 153, .75);
     }
 
-    /* ---------------- Hold countdown ---------------- */
+    /* ---------------- Hold countdown: big, top-center ---------------- */
     .hold-title {
-      font-size: 20px;
+      font-size: 44px;
       font-weight: 900;
-      letter-spacing: 2.4px;
+      letter-spacing: 5px;
       color: var(--gold);
-      text-shadow: 0 2px 10px rgba(0, 0, 0, .7);
+      text-shadow: 0 4px 16px rgba(0, 0, 0, .75);
       animation: pulse-title 0.9s ease-in-out infinite alternate;
     }
     @keyframes pulse-title {
       from { transform: scale(1); opacity: .92; }
-      to { transform: scale(1.035); opacity: 1; }
+      to { transform: scale(1.04); opacity: 1; }
     }
     #countdown {
-      margin: 2px 0 0;
-      font-size: 108px;
-      line-height: 1.02;
+      margin: 0;
+      font-size: 252px;
+      line-height: 1.0;
       font-weight: 900;
-      letter-spacing: 2px;
+      letter-spacing: 4px;
       font-variant-numeric: tabular-nums;
       color: #fff7cc;
-      text-shadow: 0 0 24px rgba(250, 204, 21, .75), 0 5px 0 rgba(0, 0, 0, .45);
+      text-shadow: 0 0 48px rgba(250, 204, 21, .8), 0 10px 0 rgba(0, 0, 0, .45);
       transition: color .2s ease;
     }
     #countdown.urgent {
       color: #fecaca;
-      text-shadow: 0 0 28px rgba(239, 68, 68, .9), 0 5px 0 rgba(0, 0, 0, .45);
+      text-shadow: 0 0 54px rgba(239, 68, 68, .95), 0 10px 0 rgba(0, 0, 0, .45);
     }
     .hold-hint {
-      margin-top: 2px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 1.5px;
+      margin-top: 4px;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 2px;
       color: #fca5a5;
       text-transform: uppercase;
     }
@@ -132,21 +160,21 @@
     .like-row {
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid rgba(255, 255, 255, .1);
-      font-size: 13px;
+      gap: 16px;
+      margin-top: 22px;
+      padding-top: 18px;
+      border-top: 2px solid rgba(255, 255, 255, .1);
+      font-size: 26px;
       font-weight: 800;
-      letter-spacing: .6px;
+      letter-spacing: 1px;
     }
     .like-label { color: #fda4af; white-space: nowrap; }
     .like-bar {
       flex: 1;
-      height: 12px;
+      height: 22px;
       border-radius: 99px;
       background: rgba(255, 255, 255, .1);
-      border: 1px solid rgba(255, 255, 255, .14);
+      border: 2px solid rgba(255, 255, 255, .14);
       overflow: hidden;
     }
     #like-fill {
@@ -154,11 +182,11 @@
       width: 0%;
       border-radius: 99px;
       background: linear-gradient(90deg, #e11d48 0%, #fb7185 60%, #fda4af 100%);
-      box-shadow: 0 0 12px rgba(251, 113, 133, .6);
+      box-shadow: 0 0 18px rgba(251, 113, 133, .65);
       transition: width .25s ease;
     }
     #like-text {
-      min-width: 118px;
+      min-width: 230px;
       text-align: right;
       color: #ffe4e6;
       font-variant-numeric: tabular-nums;
@@ -167,48 +195,49 @@
 
     /* ---------------- Win counter ---------------- */
     #win-badge {
-      position: fixed;
-      top: 24px;
-      left: 24px;
+      position: absolute;
+      top: 22px;
+      left: 40px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 10px 16px;
-      border-radius: 14px;
-      background: linear-gradient(180deg, rgba(10, 15, 28, .88), rgba(7, 10, 20, .82));
-      border: 1px solid rgba(250, 204, 21, .45);
+      gap: 14px;
+      padding: 12px 24px;
+      border-radius: 22px;
+      background: linear-gradient(180deg, rgba(10, 15, 28, .9), rgba(7, 10, 20, .84));
+      border: 2px solid rgba(250, 204, 21, .5);
       box-shadow: var(--shadow);
-      font-size: 15px;
+      font-size: 26px;
       font-weight: 800;
-      letter-spacing: .7px;
+      letter-spacing: 1px;
       color: #fef3c7;
-      text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .6);
       backdrop-filter: blur(8px);
     }
-    #win-badge .cup { font-size: 20px; line-height: 1; }
-    #wins { color: var(--gold); font-size: 21px; font-variant-numeric: tabular-nums; }
+    #win-badge .cup { font-size: 34px; line-height: 1; }
+    #wins { color: var(--gold); font-size: 36px; font-variant-numeric: tabular-nums; }
 
-    /* ---------------- Popups (gifts / follow / share / likes / chat / win) ---------------- */
+    /* ---------------- Large donor cards below the widget ---------------- */
     #popups {
-      position: fixed;
-      top: 150px;
-      right: 22px;
+      position: absolute;
+      top: 760px;
+      left: 40px;
       display: flex;
       flex-direction: column;
-      align-items: flex-end;
-      gap: 10px;
-      width: min(380px, 46vw);
+      align-items: stretch;
+      gap: 22px;
+      width: 1000px;
       pointer-events: none;
     }
     .popup {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 26px;
       width: 100%;
-      padding: 10px 14px 10px 10px;
-      border-radius: 16px;
-      background: linear-gradient(135deg, rgba(17, 24, 39, .94) 0%, rgba(9, 13, 24, .9) 100%);
-      border: 1px solid rgba(255, 255, 255, .16);
+      min-height: 148px;
+      padding: 20px 28px 20px 26px;
+      border-radius: 30px;
+      background: linear-gradient(135deg, rgba(17, 24, 39, .95) 0%, rgba(9, 13, 24, .92) 100%);
+      border: 2px solid rgba(255, 255, 255, .16);
       box-shadow: var(--shadow);
       animation: pop-in .32s cubic-bezier(.2, .9, .25, 1.2) both;
       overflow: hidden;
@@ -218,31 +247,32 @@
       content: "";
       position: absolute;
       left: 0; top: 0; bottom: 0;
-      width: 4px;
+      width: 12px;
       background: var(--accent, var(--cyan));
     }
     .popup.out { animation: pop-out .3s ease forwards; }
     @keyframes pop-in {
-      from { opacity: 0; transform: translateX(40px) scale(.96); }
-      to { opacity: 1; transform: translateX(0) scale(1); }
+      from { opacity: 0; transform: translateY(-28px) scale(.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes pop-out {
-      to { opacity: 0; transform: translateX(40px) scale(.96); }
+      to { opacity: 0; transform: translateX(60px) scale(.95); }
     }
     .avatar {
-      flex: 0 0 46px;
-      width: 46px;
-      height: 46px;
+      flex: 0 0 108px;
+      width: 108px;
+      height: 108px;
       border-radius: 50%;
       object-fit: cover;
-      border: 2px solid var(--accent, var(--cyan));
+      border: 5px solid var(--accent, var(--cyan));
       background: #1f2937;
       display: grid;
       place-items: center;
-      font-size: 20px;
+      font-size: 48px;
       font-weight: 900;
       color: #f9fafb;
       overflow: hidden;
+      box-shadow: 0 0 22px rgba(0, 0, 0, .45);
     }
     .avatar img {
       width: 100%;
@@ -254,64 +284,71 @@
     .popup-top {
       display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 11px;
+      gap: 12px;
+      font-size: 24px;
       font-weight: 800;
-      letter-spacing: 1px;
+      letter-spacing: 2px;
       text-transform: uppercase;
       color: var(--accent, var(--cyan));
     }
     .popup-kind {
-      padding: 1px 6px;
+      padding: 3px 14px;
       border-radius: 99px;
       background: rgba(255, 255, 255, .1);
       color: #e5e7eb;
-      font-size: 10px;
-      letter-spacing: .6px;
+      font-size: 22px;
+      letter-spacing: 1px;
     }
     .popup-name {
-      font-size: 15px;
-      font-weight: 800;
+      margin-top: 2px;
+      font-size: 46px;
+      line-height: 1.1;
+      font-weight: 900;
       color: #ffffff;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .55);
     }
     .popup-text {
-      margin-top: 1px;
-      font-size: 13px;
-      font-weight: 600;
-      line-height: 1.3;
+      margin-top: 4px;
+      font-size: 30px;
+      font-weight: 700;
+      line-height: 1.22;
       color: #d7e0ee;
       overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
 
-    /* ---------------- Flash frames ---------------- */
+    /* ---------------- Flash frames (inside 1080x1920 stage) ---------------- */
     .flash {
-      position: fixed;
+      position: absolute;
       inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: clamp(48px, 9vw, 128px);
+      font-size: 150px;
+      line-height: 1.02;
       font-weight: 900;
-      letter-spacing: 4px;
+      letter-spacing: 5px;
       text-transform: uppercase;
       opacity: 0;
       pointer-events: none;
       z-index: 50;
       text-align: center;
-      padding: 20px;
+      padding: 40px;
     }
     #flash-broken {
       color: #fff;
       background: radial-gradient(circle at center, rgba(239, 68, 68, .42) 0%, rgba(127, 29, 29, .28) 55%, rgba(0, 0, 0, 0) 100%);
-      text-shadow: 0 0 30px rgba(239, 68, 68, .95), 0 6px 0 rgba(0, 0, 0, .5);
+      text-shadow: 0 0 40px rgba(239, 68, 68, .95), 0 8px 0 rgba(0, 0, 0, .5);
     }
     #flash-broken.show { animation: broken-flash 1.35s ease both; }
     @keyframes broken-flash {
-      0% { opacity: 0; transform: scale(1.35); }
+      0% { opacity: 0; transform: scale(1.25); }
       12% { opacity: 1; transform: scale(1); }
       22% { opacity: .55; }
       34% { opacity: 1; }
@@ -321,7 +358,7 @@
     #flash-win {
       color: #fef9c3;
       background: radial-gradient(circle at center, rgba(250, 204, 21, .32) 0%, rgba(52, 211, 153, .22) 55%, rgba(0, 0, 0, 0) 100%);
-      text-shadow: 0 0 34px rgba(250, 204, 21, .95), 0 6px 0 rgba(0, 0, 0, .5);
+      text-shadow: 0 0 44px rgba(250, 204, 21, .95), 0 8px 0 rgba(0, 0, 0, .5);
     }
     #flash-win.show { animation: win-flash 2.6s ease both; }
     @keyframes win-flash {
@@ -331,40 +368,35 @@
       78% { opacity: 1; }
       100% { opacity: 0; transform: scale(1.06); }
     }
-
-    @media (max-width: 720px) {
-      #win-badge { top: 12px; left: 12px; padding: 7px 11px; font-size: 12px; }
-      #widget { top: 12px; padding: 12px 14px 10px; }
-      #countdown { font-size: 76px; }
-      #popups { top: 132px; right: 10px; width: 60vw; }
-      .progress-text { font-size: 18px; }
-    }
   </style>
 </head>
 <body>
-  <div id="win-badge"><span class="cup">🏆</span> ПОБЕД СТРИМЕРА: <span id="wins">0</span></div>
-  <div id="popups"></div>
+  <div id="stage">
+    <div id="win-badge"><span class="cup">🏆</span> ПОБЕД СТРИМЕРА: <span id="wins">0</span></div>
+    <div id="popups"></div>
 
-  <div id="flash-broken" class="flash">СЛОМАНО!</div>
-  <div id="flash-win" class="flash">ПОБЕДА СТРИМЕРА!</div>
+    <div id="flash-broken" class="flash">СЛОМАНО!</div>
+    <div id="flash-win" class="flash">ПОБЕДА СТРИМЕРА!</div>
 
-  <div id="widget">
-    <div id="view-build">
-      <div class="title">Застрой коробку 10×10×10</div>
-      <div class="bar"><div id="build-fill"></div></div>
-      <div class="progress-text" id="build-text">ЗАСТРОЕНО: 0 / 1000 (0%)</div>
-    </div>
+    <div id="widget">
+      <div id="view-build">
+        <div class="title">Застрой коробку 10×10×10</div>
+        <div class="progress-text" id="build-text">0 / 1000</div>
+        <div class="progress-sub" id="build-sub">ЗАСТРОЕНО: 0%</div>
+        <div class="bar"><div id="build-fill"></div></div>
+      </div>
 
-    <div id="view-hold" class="hidden">
-      <div class="hold-title">Удержи коробку!</div>
-      <div id="countdown">15.0</div>
-      <div class="hold-hint">Сломай любой блок — таймер сбросится</div>
-    </div>
+      <div id="view-hold" class="hidden">
+        <div class="hold-title">Удержи коробку!</div>
+        <div id="countdown">15.0</div>
+        <div class="hold-hint">Сломай любой блок — таймер сбросится</div>
+      </div>
 
-    <div class="like-row">
-      <span class="like-label">❤ ЛАЙКИ</span>
-      <div class="like-bar"><div id="like-fill"></div></div>
-      <span id="like-text">0 / 100</span>
+      <div class="like-row">
+        <span class="like-label">❤ ЛАЙКИ</span>
+        <div class="like-bar"><div id="like-fill"></div></div>
+        <span id="like-text">0 / 100</span>
+      </div>
     </div>
   </div>
 
@@ -373,6 +405,8 @@
       'use strict';
 
       const $ = (id) => document.getElementById(id);
+      const STAGE_W = 1080;
+      const STAGE_H = 1920;
       const KIND_META = {
         gift:       { label: 'ПОДАРОК',  accent: '#facc15', icon: '🎁' },
         follow:     { label: 'ПОДПИСКА', accent: '#22d3ee', icon: '➕' },
@@ -382,7 +416,7 @@
         system:     { label: 'СИСТЕМА',  accent: '#94a3b8', icon: '⚙' },
         win:        { label: 'ПОБЕДА',   accent: '#facc15', icon: '🏆' },
       };
-      const MAX_POPUPS = 5;
+      const MAX_POPUPS = 4;
 
       let state = null;
       let clockOffset = 0;
@@ -392,8 +426,37 @@
       let winTimer = null;
       let lastPhase = 'building';
 
+      function fit_stage() {
+        const stage = $('stage');
+        const vw = window.innerWidth || STAGE_W;
+        const vh = window.innerHeight || STAGE_H;
+        const scale = Math.min(vw / STAGE_W, vh / STAGE_H);
+        const ox = Math.max(0, (vw - STAGE_W * scale) / 2);
+        const oy = Math.max(0, (vh - STAGE_H * scale) / 2);
+        stage.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + scale + ')';
+      }
+
       function clock_now() {
         return Date.now() + clockOffset;
+      }
+
+      function show_build(filled, total) {
+        $('view-hold').classList.add('hidden');
+        $('view-build').classList.remove('hidden');
+        const t = Math.max(1, Number(total) || (state && state.total) || 1000);
+        const f = Math.max(0, Math.min(t, Number(filled) || 0));
+        const percent = Math.max(0, Math.min(100, Math.round((f / t) * 100)));
+        $('build-fill').style.width = percent + '%';
+        $('build-fill').classList.toggle('full', f >= t);
+        $('build-text').textContent = f + ' / ' + t;
+        $('build-sub').textContent = 'ЗАСТРОЕНО: ' + f + ' / ' + t + ' (' + percent + '%)';
+      }
+
+      function hide_timer_now() {
+        $('view-hold').classList.add('hidden');
+        $('view-build').classList.remove('hidden');
+        document.body.classList.remove('holding');
+        document.body.classList.remove('urgent');
       }
 
       function render_state(next) {
@@ -405,20 +468,15 @@
         document.body.classList.toggle('holding', next.phase === 'holding');
         document.body.classList.toggle('winning', next.phase === 'winning');
 
-        if (next.phase === 'holding') {
+        if (next.phase === 'holding' && next.holdEndsAt) {
           $('view-build').classList.add('hidden');
           $('view-hold').classList.remove('hidden');
           update_countdown();
         } else {
-          $('view-hold').classList.add('hidden');
-          $('view-build').classList.remove('hidden');
-
-          const percent = Math.max(0, Math.min(100, Number(next.percent) || 0));
-          $('build-fill').style.width = percent + '%';
-          $('build-fill').classList.toggle('full', next.filled >= next.total);
-          $('build-text').textContent =
-            'ЗАСТРОЕНО: ' + next.filled + ' / ' + next.total + ' (' + percent + '%)';
+          hide_timer_now();
+          show_build(next.filled, next.total);
           $('countdown').textContent = Number(next.holdSeconds).toFixed(1);
+          $('countdown').classList.remove('urgent');
         }
 
         const likes = next.likes || {};
@@ -440,7 +498,9 @@
         const text = seconds.toFixed(1);
         const el = $('countdown');
         el.textContent = text;
-        el.classList.toggle('urgent', seconds <= 5);
+        const urgent = seconds <= 5;
+        el.classList.toggle('urgent', urgent);
+        document.body.classList.toggle('urgent', urgent);
       }
 
       function tick() {
@@ -469,8 +529,6 @@
       function add_popup(payload) {
         const meta = KIND_META[payload.kind] || KIND_META.system;
         const box = $('popups');
-
-        while (box.children.length >= MAX_POPUPS) box.removeChild(box.firstElementChild);
 
         const pop = document.createElement('div');
         pop.className = 'popup';
@@ -524,9 +582,11 @@
         pop.appendChild(avatar);
         pop.appendChild(body);
 
-        box.appendChild(pop);
+        // Newest donor card on top; oldest trimmed from the bottom.
+        box.insertBefore(pop, box.firstChild);
+        while (box.children.length > MAX_POPUPS) box.removeChild(box.lastElementChild);
 
-        const ttl = payload.kind === 'win' ? 9000 : payload.kind === 'gift' ? 7500 : 6000;
+        const ttl = payload.kind === 'win' ? 9000 : payload.kind === 'gift' ? 8000 : 6500;
         setTimeout(() => {
           pop.classList.add('out');
           setTimeout(() => { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 320);
@@ -540,9 +600,18 @@
             render_state(msg.state);
             break;
           case 'broken':
+            // Timer disappears instantly on break and is replaced by X / 1000 progress.
+            hide_timer_now();
+            show_build(msg.filled, (state && state.total) || 1000);
+            if (state) state.phase = 'building';
+            lastPhase = 'building';
             show_broken_flash();
             break;
           case 'win':
+            hide_timer_now();
+            if (state) state.phase = 'winning';
+            lastPhase = 'winning';
+            document.body.classList.add('winning');
             show_win_flash();
             break;
           case 'notification':
@@ -568,6 +637,8 @@
         ws.addEventListener('error', () => { try { ws.close(); } catch {} });
       }
 
+      window.addEventListener('resize', fit_stage);
+      fit_stage();
       requestAnimationFrame(tick);
       connect_ws();
     })();

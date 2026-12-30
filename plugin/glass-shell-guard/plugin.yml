@@ -1,7 +1,7 @@
 name: GlassShellGuard
-version: 1.0.0
+version: 1.2.0
 main: tiktokbox.glassshellguard.GlassShellGuard
 api-version: '1.20'
-description: Prevents TNT, creepers and other explosions from destroying minecraft:glass (outer box shell).
+description: Keeps minecraft:glass immune to explosions and makes players immune to explosion damage and knockback.
 author: Kai
 website: local

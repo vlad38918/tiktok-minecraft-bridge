@@ -102,6 +102,26 @@
       color: #a9bad3; white-space: pre-wrap; word-break: break-word;
     }
     .badge { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+    .switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; font-weight: 600; }
+    .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .switch .track {
+      position: relative; width: 52px; height: 28px; border-radius: 99px; background: #1e293b;
+      border: 1px solid var(--line); transition: background .15s ease, border-color .15s ease; flex: none;
+    }
+    .switch .track::after {
+      content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+      background: #94a3b8; transition: transform .15s ease, background .15s ease;
+    }
+    .switch input:checked + .track { background: #064e3b; border-color: var(--ok); }
+    .switch input:checked + .track::after { transform: translateX(24px); background: var(--ok); }
+    .switch input:disabled + .track { opacity: .5; }
+    .auto-status { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; }
+    .auto-status .pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 99px; border: 1px solid var(--line); background: #0a1220; }
+    .auto-status .pill.ok { border-color: var(--ok); color: var(--ok); }
+    .auto-status .pill.warn { border-color: var(--warn); color: var(--warn); }
+    .auto-status .pill.err { border-color: var(--bad); color: var(--bad); }
+    .auto-meta { color: var(--muted); font-size: 12px; }
+    #auto-status-line.err { color: var(--bad); }
     @media (max-width: 640px) {
       .wrap { padding: 14px 10px 34px; }
       th, td { padding: 6px 5px; }
@@ -159,7 +179,7 @@
     <section class="panel">
       <h2>Управление игрой <small>команды выполняются через RCON</small></h2>
       <div class="actions">
-        <button data-action="build-shell" class="good">Построить каркас коробки<small>12×12×12, рамка из bedrock</small></button>
+        <button data-action="build-shell" class="good">Построить каркас коробки<small>12×12×12, стекло, верх открыт (Y=81)</small></button>
         <button data-action="clear-box" class="danger">Очистить коробку<small>внутренний объём 10×10×10 → воздух</small></button>
         <button data-action="fill-test" class="primary">Заполнить коробку (тест 15 сек)<small>запустить таймер удержания вручную</small></button>
         <button data-action="give-blocks" class="good">Выдать блоки стримеру<small>white_wool × 1024 по конфигу</small></button>
@@ -167,6 +187,27 @@
         <button data-action="test-tnt-20">Тест 20 TNT<small>4 волны по 5 штук</small></button>
       </div>
       <div id="action-status"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Авто-застройка <small>Baritone + клиентский мод TikTokBoxAutobuild, «режим человека»</small></h2>
+      <div class="row">
+        <label class="switch" for="auto-toggle">
+          <input id="auto-toggle" type="checkbox" autocomplete="off">
+          <span class="track"></span>
+          <span>Авто-застройка (режим человека)</span>
+        </label>
+      </div>
+      <div class="auto-status">
+        <span id="auto-pill" class="pill"><span id="auto-dot" class="dot"></span><span id="auto-text">—</span></span>
+        <span id="auto-meta" class="auto-meta">—</span>
+      </div>
+      <div class="hint">
+        Мост пишет команду в <code>%APPDATA%\.minecraft\tiktokbox_autobuild.cmd</code>, мод в клиенте Minecraft 1.20.4 (Fabric + Baritone) строит коробку
+        <code>white_wool</code> от нижнего слоя вверх, достраивает себя столбом при застревании, а на «СЛОМАНО!»/победе/очистке получает <code>CANCEL</code>.
+        Тумблер сохраняется в <code>config.json</code>. Если в фазе застройки стример вне коробки — мост телепортирует его на дно коробки.
+      </div>
+      <div id="auto-status-line" class="hint"></div>
     </section>
 
     <section class="panel">
@@ -218,6 +259,25 @@
         connecting: 'Подключение…',
         connected: 'В эфире',
         reconnecting: 'Переподключение…',
+      };
+      const AUTO_LABEL = {
+        off: ['Выключена', ''],
+        waiting_phase: ['Ждём фазу застройки', 'warn'],
+        idle: ['Ожидание запуска', 'warn'],
+        starting: ['Запуск…', 'warn'],
+        waiting_client: ['Клиент Minecraft не отвечает', 'err'],
+        building: ['Строит (Baritone)', 'ok'],
+        pillar: ['Достраивает столб', 'ok'],
+        done: ['Готово', 'ok'],
+        error: ['Ошибка мода', 'err'],
+      };
+      const AUTO_MOD_STATE = {
+        idle: 'ожидание',
+        building: 'строит',
+        pillar: 'столб',
+        done: 'готово',
+        waiting: 'ждёт игрока',
+        error: 'ошибка',
       };
 
       let state = null;
@@ -280,6 +340,27 @@
 
         $('btn-disconnect').disabled = tk.status === 'disconnected';
         $('btn-connect').disabled = tk.status === 'connecting';
+
+        const auto = s.autobuild || { enabled: false, state: 'off' };
+        const toggle = $('auto-toggle');
+        if (document.activeElement !== toggle) toggle.checked = Boolean(auto.enabled);
+        toggle.disabled = actionBusy;
+        const map = AUTO_LABEL[auto.state] || [auto.state || '—', ''];
+        $('auto-pill').className = 'pill ' + (map[1] || '');
+        $('auto-dot').className = 'dot ' + (map[1] === 'ok' ? 'ok' : (map[1] === 'warn' ? 'warn' : ''));
+        set_text('auto-text', map[0]);
+        const autoMeta = [];
+        if (auto.modState) autoMeta.push('мод: ' + (AUTO_MOD_STATE[auto.modState] || auto.modState));
+        if (typeof auto.air === 'number' && typeof auto.total === 'number') autoMeta.push('воздух по моду: ' + auto.air + ' / ' + auto.total);
+        if (typeof auto.x === 'number' && typeof auto.y === 'number' && typeof auto.z === 'number') autoMeta.push('позиция: ' + auto.x.toFixed(1) + ', ' + auto.y.toFixed(1) + ', ' + auto.z.toFixed(1));
+        if (typeof auto.statusAgeMs === 'number') autoMeta.push('статус ' + (auto.statusAgeMs / 1000).toFixed(1) + ' с назад' + (auto.fresh ? '' : ' (устарел)'));
+        if (auto.token) autoMeta.push('token: ' + auto.token);
+        set_text('auto-meta', autoMeta.join(' • ') || 'статус клиента ещё не получен');
+        const autoLine = [];
+        if (auto.modMsg) autoLine.push('Сообщение мода: ' + auto.modMsg);
+        if (auto.state === 'waiting_client' && auto.enabled) autoLine.push('Minecraft не запущен или мод TikTokBoxAutobuild не загружен — перезапусти клиент с Fabric.');
+        set_text('auto-status-line', autoLine.join(' '));
+        $('auto-status-line').className = auto.state === 'error' || auto.state === 'waiting_client' ? 'hint err' : 'hint';
       }
 
       function connect_ws() {
@@ -332,6 +413,21 @@
 
       $('username').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') $('btn-connect').click();
+      });
+
+      $('auto-toggle').addEventListener('change', async (e) => {
+        const enabled = Boolean(e.target.checked);
+        e.target.disabled = true;
+        try {
+          const data = await api('/api/autobuild', { method: 'POST', body: JSON.stringify({ enabled }) });
+          show_action_status(enabled ? 'Авто-застройка включена (режим человека).' : 'Авто-застройка выключена.', 'ok');
+          if (data.state) render_state(data.state);
+        } catch (err) {
+          e.target.checked = !enabled;
+          show_action_status('Ошибка авто-застройки: ' + err.message, 'err');
+        } finally {
+          e.target.disabled = actionBusy;
+        }
       });
 
       $('btn-disconnect').addEventListener('click', async () => {
