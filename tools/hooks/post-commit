@@ -1,0 +1,14 @@
+#!/bin/sh
+# tools/hooks/post-commit — git (sh) hook: auto-tag any untagged commit with the next patch version.
+# Installed into .git/hooks/post-commit by: tools/version.ps1 install-hooks
+# snapshot sets VERSION_HOOK_SKIP=1 and creates its own tag (patch/minor/major).
+
+[ -n "$VERSION_HOOK_SKIP" ] && exit 0
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[ -f "$ROOT/tools/version.ps1" ] || exit 0
+command -v powershell >/dev/null 2>&1 || exit 0
+
+cd "$ROOT" || exit 0
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/version.ps1 auto-tag >/dev/null 2>&1 || true
+exit 0

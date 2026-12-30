@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Оверлей — TikTok Box 10×10×10</title>
+  <style>
+    :root {
+      --cyan: #22d3ee;
+      --green: #34d399;
+      --gold: #facc15;
+      --red: #ef4444;
+      --pink: #fb7185;
+      --ink: #f8fafc;
+      --shadow: 0 10px 34px rgba(0, 0, 0, .55);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent !important;
+      font-family: "Segoe UI", "Arial Black", system-ui, -apple-system, Roboto, Arial, sans-serif;
+      color: var(--ink);
+      user-select: none;
+    }
+
+    /* ---------------- Top-center game widget ---------------- */
+    #widget {
+      position: fixed;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(680px, 92vw);
+      padding: 16px 22px 14px;
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(10, 15, 28, .88) 0%, rgba(7, 10, 20, .82) 100%);
+      border: 1px solid rgba(255, 255, 255, .14);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+      text-align: center;
+      transition: border-color .25s ease, box-shadow .25s ease;
+    }
+    body.holding #widget {
+      border-color: rgba(250, 204, 21, .65);
+      box-shadow: 0 0 44px rgba(250, 204, 21, .28), var(--shadow);
+    }
+    body.winning #widget {
+      border-color: rgba(52, 211, 153, .75);
+      box-shadow: 0 0 50px rgba(52, 211, 153, .35), var(--shadow);
+    }
+    .hidden { display: none !important; }
+
+    .title {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 1.6px;
+      text-transform: uppercase;
+      color: #dbeafe;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+    }
+    .bar {
+      position: relative;
+      height: 26px;
+      margin: 11px 0 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, .1);
+      border: 1px solid rgba(255, 255, 255, .16);
+      overflow: hidden;
+    }
+    #build-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #0891b2 0%, #22d3ee 55%, #67e8f9 100%);
+      box-shadow: 0 0 18px rgba(34, 211, 238, .65);
+      transition: width .28s ease;
+    }
+    #build-fill.full {
+      background: linear-gradient(90deg, #059669 0%, #34d399 55%, #a7f3d0 100%);
+      box-shadow: 0 0 20px rgba(52, 211, 153, .7);
+    }
+    .progress-text {
+      font-size: 23px;
+      font-weight: 900;
+      letter-spacing: .6px;
+      color: #f0fdff;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .65);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---------------- Hold countdown ---------------- */
+    .hold-title {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 2.4px;
+      color: var(--gold);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, .7);
+      animation: pulse-title 0.9s ease-in-out infinite alternate;
+    }
+    @keyframes pulse-title {
+      from { transform: scale(1); opacity: .92; }
+      to { transform: scale(1.035); opacity: 1; }
+    }
+    #countdown {
+      margin: 2px 0 0;
+      font-size: 108px;
+      line-height: 1.02;
+      font-weight: 900;
+      letter-spacing: 2px;
+      font-variant-numeric: tabular-nums;
+      color: #fff7cc;
+      text-shadow: 0 0 24px rgba(250, 204, 21, .75), 0 5px 0 rgba(0, 0, 0, .45);
+      transition: color .2s ease;
+    }
+    #countdown.urgent {
+      color: #fecaca;
+      text-shadow: 0 0 28px rgba(239, 68, 68, .9), 0 5px 0 rgba(0, 0, 0, .45);
+    }
+    .hold-hint {
+      margin-top: 2px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #fca5a5;
+      text-transform: uppercase;
+    }
+
+    /* ---------------- Likes bar ---------------- */
+    .like-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, .1);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: .6px;
+    }
+    .like-label { color: #fda4af; white-space: nowrap; }
+    .like-bar {
+      flex: 1;
+      height: 12px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, .1);
+      border: 1px solid rgba(255, 255, 255, .14);
+      overflow: hidden;
+    }
+    #like-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #e11d48 0%, #fb7185 60%, #fda4af 100%);
+      box-shadow: 0 0 12px rgba(251, 113, 133, .6);
+      transition: width .25s ease;
+    }
+    #like-text {
+      min-width: 118px;
+      text-align: right;
+      color: #ffe4e6;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* ---------------- Win counter ---------------- */
+    #win-badge {
+      position: fixed;
+      top: 24px;
+      left: 24px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, rgba(10, 15, 28, .88), rgba(7, 10, 20, .82));
+      border: 1px solid rgba(250, 204, 21, .45);
+      box-shadow: var(--shadow);
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: .7px;
+      color: #fef3c7;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+      backdrop-filter: blur(8px);
+    }
+    #win-badge .cup { font-size: 20px; line-height: 1; }
+    #wins { color: var(--gold); font-size: 21px; font-variant-numeric: tabular-nums; }
+
+    /* ---------------- Popups (gifts / follow / share / likes / chat / win) ---------------- */
+    #popups {
+      position: fixed;
+      top: 150px;
+      right: 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+      width: min(380px, 46vw);
+      pointer-events: none;
+    }
+    .popup {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 10px 14px 10px 10px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(17, 24, 39, .94) 0%, rgba(9, 13, 24, .9) 100%);
+      border: 1px solid rgba(255, 255, 255, .16);
+      box-shadow: var(--shadow);
+      animation: pop-in .32s cubic-bezier(.2, .9, .25, 1.2) both;
+      overflow: hidden;
+      position: relative;
+    }
+    .popup::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 4px;
+      background: var(--accent, var(--cyan));
+    }
+    .popup.out { animation: pop-out .3s ease forwards; }
+    @keyframes pop-in {
+      from { opacity: 0; transform: translateX(40px) scale(.96); }
+      to { opacity: 1; transform: translateX(0) scale(1); }
+    }
+    @keyframes pop-out {
+      to { opacity: 0; transform: translateX(40px) scale(.96); }
+    }
+    .avatar {
+      flex: 0 0 46px;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid var(--accent, var(--cyan));
+      background: #1f2937;
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      font-weight: 900;
+      color: #f9fafb;
+      overflow: hidden;
+    }
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .popup-body { min-width: 0; flex: 1; }
+    .popup-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--accent, var(--cyan));
+    }
+    .popup-kind {
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, .1);
+      color: #e5e7eb;
+      font-size: 10px;
+      letter-spacing: .6px;
+    }
+    .popup-name {
+      font-size: 15px;
+      font-weight: 800;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+    }
+    .popup-text {
+      margin-top: 1px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: #d7e0ee;
+      overflow-wrap: anywhere;
+    }
+
+    /* ---------------- Flash frames ---------------- */
+    .flash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(48px, 9vw, 128px);
+      font-weight: 900;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 50;
+      text-align: center;
+      padding: 20px;
+    }
+    #flash-broken {
+      color: #fff;
+      background: radial-gradient(circle at center, rgba(239, 68, 68, .42) 0%, rgba(127, 29, 29, .28) 55%, rgba(0, 0, 0, 0) 100%);
+      text-shadow: 0 0 30px rgba(239, 68, 68, .95), 0 6px 0 rgba(0, 0, 0, .5);
+    }
+    #flash-broken.show { animation: broken-flash 1.35s ease both; }
+    @keyframes broken-flash {
+      0% { opacity: 0; transform: scale(1.35); }
+      12% { opacity: 1; transform: scale(1); }
+      22% { opacity: .55; }
+      34% { opacity: 1; }
+      72% { opacity: 1; }
+      100% { opacity: 0; transform: scale(.96); }
+    }
+    #flash-win {
+      color: #fef9c3;
+      background: radial-gradient(circle at center, rgba(250, 204, 21, .32) 0%, rgba(52, 211, 153, .22) 55%, rgba(0, 0, 0, 0) 100%);
+      text-shadow: 0 0 34px rgba(250, 204, 21, .95), 0 6px 0 rgba(0, 0, 0, .5);
+    }
+    #flash-win.show { animation: win-flash 2.6s ease both; }
+    @keyframes win-flash {
+      0% { opacity: 0; transform: scale(.7); }
+      14% { opacity: 1; transform: scale(1.04); }
+      24% { transform: scale(1); }
+      78% { opacity: 1; }
+      100% { opacity: 0; transform: scale(1.06); }
+    }
+
+    @media (max-width: 720px) {
+      #win-badge { top: 12px; left: 12px; padding: 7px 11px; font-size: 12px; }
+      #widget { top: 12px; padding: 12px 14px 10px; }
+      #countdown { font-size: 76px; }
+      #popups { top: 132px; right: 10px; width: 60vw; }
+      .progress-text { font-size: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="win-badge"><span class="cup">🏆</span> ПОБЕД СТРИМЕРА: <span id="wins">0</span></div>
+  <div id="popups"></div>
+
+  <div id="flash-broken" class="flash">СЛОМАНО!</div>
+  <div id="flash-win" class="flash">ПОБЕДА СТРИМЕРА!</div>
+
+  <div id="widget">
+    <div id="view-build">
+      <div class="title">Застрой коробку 10×10×10</div>
+      <div class="bar"><div id="build-fill"></div></div>
+      <div class="progress-text" id="build-text">ЗАСТРОЕНО: 0 / 1000 (0%)</div>
+    </div>
+
+    <div id="view-hold" class="hidden">
+      <div class="hold-title">Удержи коробку!</div>
+      <div id="countdown">15.0</div>
+      <div class="hold-hint">Сломай любой блок — таймер сбросится</div>
+    </div>
+
+    <div class="like-row">
+      <span class="like-label">❤ ЛАЙКИ</span>
+      <div class="like-bar"><div id="like-fill"></div></div>
+      <span id="like-text">0 / 100</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const $ = (id) => document.getElementById(id);
+      const KIND_META = {
+        gift:       { label: 'ПОДАРОК',  accent: '#facc15', icon: '🎁' },
+        follow:     { label: 'ПОДПИСКА', accent: '#22d3ee', icon: '➕' },
+        share:      { label: 'РЕПОСТ',   accent: '#a78bfa', icon: '🔁' },
+        like:       { label: 'ЛАЙКИ',    accent: '#fb7185', icon: '❤' },
+        chat:       { label: 'ЧАТ',      accent: '#34d399', icon: '💬' },
+        system:     { label: 'СИСТЕМА',  accent: '#94a3b8', icon: '⚙' },
+        win:        { label: 'ПОБЕДА',   accent: '#facc15', icon: '🏆' },
+      };
+      const MAX_POPUPS = 5;
+
+      let state = null;
+      let clockOffset = 0;
+      let ws = null;
+      let reconnectTimer = null;
+      let brokenTimer = null;
+      let winTimer = null;
+      let lastPhase = 'building';
+
+      function clock_now() {
+        return Date.now() + clockOffset;
+      }
+
+      function render_state(next) {
+        state = next;
+        clockOffset = Number(next.serverNow) - Date.now();
+
+        $('wins').textContent = String(next.wins);
+
+        document.body.classList.toggle('holding', next.phase === 'holding');
+        document.body.classList.toggle('winning', next.phase === 'winning');
+
+        if (next.phase === 'holding') {
+          $('view-build').classList.add('hidden');
+          $('view-hold').classList.remove('hidden');
+          update_countdown();
+        } else {
+          $('view-hold').classList.add('hidden');
+          $('view-build').classList.remove('hidden');
+
+          const percent = Math.max(0, Math.min(100, Number(next.percent) || 0));
+          $('build-fill').style.width = percent + '%';
+          $('build-fill').classList.toggle('full', next.filled >= next.total);
+          $('build-text').textContent =
+            'ЗАСТРОЕНО: ' + next.filled + ' / ' + next.total + ' (' + percent + '%)';
+          $('countdown').textContent = Number(next.holdSeconds).toFixed(1);
+        }
+
+        const likes = next.likes || {};
+        const per = Math.max(1, Number(likes.perReward) || 100);
+        const inCycle = Math.max(0, Math.min(per, Number(likes.inCycle) || 0));
+        $('like-fill').style.width = Math.round((inCycle / per) * 100) + '%';
+        $('like-text').textContent = inCycle + ' / ' + per + ' → ' + (likes.actionLabel || '—');
+
+        if (lastPhase === 'holding' && next.phase === 'winning') {
+          show_win_flash();
+        }
+        lastPhase = next.phase;
+      }
+
+      function update_countdown() {
+        if (!state || state.phase !== 'holding' || !state.holdEndsAt) return;
+        const remainingMs = Math.max(0, Number(state.holdEndsAt) - clock_now());
+        const seconds = remainingMs / 1000;
+        const text = seconds.toFixed(1);
+        const el = $('countdown');
+        el.textContent = text;
+        el.classList.toggle('urgent', seconds <= 5);
+      }
+
+      function tick() {
+        update_countdown();
+        requestAnimationFrame(tick);
+      }
+
+      function show_broken_flash() {
+        const el = $('flash-broken');
+        el.classList.remove('show');
+        void el.offsetWidth;
+        el.classList.add('show');
+        if (brokenTimer) clearTimeout(brokenTimer);
+        brokenTimer = setTimeout(() => el.classList.remove('show'), 1400);
+      }
+
+      function show_win_flash() {
+        const el = $('flash-win');
+        el.classList.remove('show');
+        void el.offsetWidth;
+        el.classList.add('show');
+        if (winTimer) clearTimeout(winTimer);
+        winTimer = setTimeout(() => el.classList.remove('show'), 2700);
+      }
+
+      function add_popup(payload) {
+        const meta = KIND_META[payload.kind] || KIND_META.system;
+        const box = $('popups');
+
+        while (box.children.length >= MAX_POPUPS) box.removeChild(box.firstElementChild);
+
+        const pop = document.createElement('div');
+        pop.className = 'popup';
+        pop.style.setProperty('--accent', meta.accent);
+
+        const avatar = document.createElement('div');
+        avatar.className = 'avatar';
+        avatar.textContent = meta.icon;
+        const url = String(payload.avatar || '');
+        if (/^https?:\/\//i.test(url)) {
+          const img = document.createElement('img');
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          img.loading = 'eager';
+          img.src = url;
+          img.addEventListener('error', () => {
+            img.remove();
+            const name = String(payload.nickname || '?').trim();
+            avatar.textContent = name ? name.charAt(0).toUpperCase() : meta.icon;
+          });
+          avatar.textContent = '';
+          avatar.appendChild(img);
+        } else {
+          const name = String(payload.nickname || '').trim();
+          avatar.textContent = payload.kind === 'gift' || payload.kind === 'follow' || payload.kind === 'share' || payload.kind === 'chat'
+            ? (name ? name.charAt(0).toUpperCase() : meta.icon)
+            : meta.icon;
+        }
+
+        const body = document.createElement('div');
+        body.className = 'popup-body';
+
+        const top = document.createElement('div');
+        top.className = 'popup-top';
+        const kind = document.createElement('span');
+        kind.className = 'popup-kind';
+        kind.textContent = meta.label;
+        top.appendChild(kind);
+
+        const name = document.createElement('div');
+        name.className = 'popup-name';
+        name.textContent = String(payload.nickname || 'Зритель');
+
+        const text = document.createElement('div');
+        text.className = 'popup-text';
+        text.textContent = String(payload.text || '');
+
+        body.appendChild(top);
+        body.appendChild(name);
+        body.appendChild(text);
+        pop.appendChild(avatar);
+        pop.appendChild(body);
+
+        box.appendChild(pop);
+
+        const ttl = payload.kind === 'win' ? 9000 : payload.kind === 'gift' ? 7500 : 6000;
+        setTimeout(() => {
+          pop.classList.add('out');
+          setTimeout(() => { if (pop.parentNode) pop.parentNode.removeChild(pop); }, 320);
+        }, ttl);
+      }
+
+      function handle_message(msg) {
+        if (!msg || typeof msg !== 'object') return;
+        switch (msg.type) {
+          case 'state':
+            render_state(msg.state);
+            break;
+          case 'broken':
+            show_broken_flash();
+            break;
+          case 'win':
+            show_win_flash();
+            break;
+          case 'notification':
+            add_popup(msg.payload || {});
+            break;
+          default:
+            break;
+        }
+      }
+
+      function connect_ws() {
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(proto + '//' + location.host + '/ws');
+        ws.addEventListener('message', (event) => {
+          let msg;
+          try { msg = JSON.parse(event.data); } catch { return; }
+          handle_message(msg);
+        });
+        ws.addEventListener('close', () => {
+          if (!reconnectTimer) reconnectTimer = setTimeout(connect_ws, 1200);
+        });
+        ws.addEventListener('error', () => { try { ws.close(); } catch {} });
+      }
+
+      requestAnimationFrame(tick);
+      connect_ws();
+    })();
+  </script>
+</body>
+</html>

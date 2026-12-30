@@ -1,0 +1,7 @@
+node_modules/
+dist/
+backups/
+.tmp-*
+test-*.log
+*.tsbuildinfo
+npm-debug.log*

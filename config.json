@@ -1,0 +1,118 @@
+{
+  "rcon": {
+    "host": "127.0.0.1",
+    "port": 25575,
+    "password": "12345"
+  },
+  "http": {
+    "host": "0.0.0.0",
+    "port": 3000
+  },
+  "box": {
+    "minX": 1,
+    "minY": 71,
+    "minZ": 1,
+    "maxX": 10,
+    "maxY": 80,
+    "maxZ": 10,
+    "shellBlock": "minecraft:bedrock"
+  },
+  "holdSeconds": 15,
+  "pollIntervalMs": 500,
+  "winPauseSeconds": 4,
+  "streamerNick": "ВПИШИ_СВОЙ_НИК",
+  "buildBlock": "minecraft:white_wool",
+  "blocksPerRound": 1024,
+  "autoClearOnWin": true,
+  "giveBlocksOnStart": true,
+  "giveBlocksOnReset": true,
+  "spawn": {
+    "tntPerSecond": 4,
+    "waveDelayMs": 350,
+    "tntFuseTicks": 40,
+    "creeperFuseTicks": 30,
+    "creeperExplosionRadius": 3
+  },
+  "like": {
+    "perLikes": 100,
+    "action": "alternate",
+    "effectSeconds": 5,
+    "effects": [
+      "minecraft:mining_fatigue",
+      "minecraft:slowness"
+    ]
+  },
+  "follow": {
+    "action": "mob",
+    "mob": "minecraft:zombie",
+    "tnt": 1
+  },
+  "share": {
+    "action": "tnt",
+    "tnt": 1
+  },
+  "chat": {
+    "triggers": [
+      "!tnt",
+      "!boom"
+    ],
+    "cooldownSeconds": 15,
+    "tnt": 1
+  },
+  "gifts": [
+    {
+      "id": "rose",
+      "label": "1 монета (Rose)",
+      "minCoins": 1,
+      "maxCoins": 1,
+      "tnt": 1,
+      "creepers": 0,
+      "fireballs": 0,
+      "title": false
+    },
+    {
+      "id": "small",
+      "label": "2–4 монеты",
+      "minCoins": 2,
+      "maxCoins": 4,
+      "tnt": 2,
+      "creepers": 0,
+      "fireballs": 0,
+      "title": false
+    },
+    {
+      "id": "medium",
+      "label": "5–30 монет",
+      "minCoins": 5,
+      "maxCoins": 30,
+      "tnt": 5,
+      "creepers": 1,
+      "fireballs": 0,
+      "title": false
+    },
+    {
+      "id": "big",
+      "label": "31–99 монет",
+      "minCoins": 31,
+      "maxCoins": 99,
+      "tnt": 12,
+      "creepers": 2,
+      "fireballs": 1,
+      "title": false
+    },
+    {
+      "id": "mega",
+      "label": "100+ монет",
+      "minCoins": 100,
+      "maxCoins": null,
+      "tnt": 20,
+      "creepers": 3,
+      "fireballs": 2,
+      "title": true
+    }
+  ],
+  "tiktok": {
+    "reconnectMinMs": 3000,
+    "reconnectMaxMs": 30000
+  }
+}
