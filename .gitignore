@@ -5,3 +5,5 @@ backups/
 test-*.log
 *.tsbuildinfo
 npm-debug.log*
+logs/
+plugin/glass-shell-guard/build/

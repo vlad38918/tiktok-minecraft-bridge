@@ -15,12 +15,12 @@
     "maxX": 10,
     "maxY": 80,
     "maxZ": 10,
-    "shellBlock": "minecraft:bedrock"
+    "shellBlock": "minecraft:glass"
   },
   "holdSeconds": 15,
   "pollIntervalMs": 500,
   "winPauseSeconds": 4,
-  "streamerNick": "ВПИШИ_СВОЙ_НИК",
+  "streamerNick": "qemaru",
   "buildBlock": "minecraft:white_wool",
   "blocksPerRound": 1024,
   "autoClearOnWin": true,

@@ -698,6 +698,10 @@ class GameEngine {
 
     let air: number;
     try {
+      // Self-heal: put the shell material back on the 6 outer faces every poll.
+      // With GlassShellGuard the glass never breaks in the first place; this
+      // also repairs anything a player or a non-explosion source removed.
+      await this.restore_shell();
       air = await this.count_air();
       this.lastPollError = null;
     } catch (error) {
@@ -916,29 +920,49 @@ class GameEngine {
     });
   }
 
+  /**
+   * /fill commands for the 6 outer faces of the 12x12x12 shell
+   * (minX-1..maxX+1, minY-1..maxY+1, minZ-1..maxZ+1). The interior is untouched:
+   * top and bottom faces cover only the 10x10 interior footprint, side faces
+   * cover the full height between them. Running them on an intact shell is a
+   * no-op ("No blocks were filled").
+   */
+  private shell_commands(): string[] {
+    const b = this.cfg.box;
+    const block = b.shellBlock;
+    const x1 = b.minX - 1;
+    const y1 = b.minY - 1;
+    const z1 = b.minZ - 1;
+    const x2 = b.maxX + 1;
+    const y2 = b.maxY + 1;
+    const z2 = b.maxZ + 1;
+    return [
+      `fill ${x1} ${y1} ${z1} ${x2} ${y1} ${z2} ${block}`,
+      `fill ${x1} ${y2} ${z1} ${x2} ${y2} ${z2} ${block}`,
+      `fill ${x1} ${y1 + 1} ${z1} ${x1} ${y2 - 1} ${z2} ${block}`,
+      `fill ${x2} ${y1 + 1} ${z1} ${x2} ${y2 - 1} ${z2} ${block}`,
+      `fill ${x1 + 1} ${y1 + 1} ${z1} ${x2 - 1} ${y2 - 1} ${z1} ${block}`,
+      `fill ${x1 + 1} ${y1 + 1} ${z2} ${x2 - 1} ${y2 - 1} ${z2} ${block}`,
+    ];
+  }
+
+  private async restore_shell(): Promise<void> {
+    for (const command of this.shell_commands()) {
+      const output = await this.rcon.send(command);
+      if (command_failed(output)) throw new Error(`Shell restore failed: ${output.trim()}`);
+    }
+  }
+
   build_shell(): Promise<void> {
     return this.enqueue(async () => {
       const b = this.cfg.box;
-      const block = b.shellBlock;
-      const x1 = b.minX - 1;
-      const y1 = b.minY - 1;
-      const z1 = b.minZ - 1;
-      const x2 = b.maxX + 1;
-      const y2 = b.maxY + 1;
-      const z2 = b.maxZ + 1;
-      const commands = [
-        `fill ${x1} ${y1} ${z1} ${x2} ${y1} ${z2} ${block}`,
-        `fill ${x1} ${y2} ${z1} ${x2} ${y2} ${z2} ${block}`,
-        `fill ${x1} ${y1 + 1} ${z1} ${x1} ${y2 - 1} ${z2} ${block}`,
-        `fill ${x2} ${y1 + 1} ${z1} ${x2} ${y2 - 1} ${z2} ${block}`,
-        `fill ${x1 + 1} ${y1 + 1} ${z1} ${x2 - 1} ${y2 - 1} ${z1} ${block}`,
-        `fill ${x1 + 1} ${y1 + 1} ${z2} ${x2 - 1} ${y2 - 1} ${z2} ${block}`,
-      ];
-      for (const command of commands) {
+      for (const command of this.shell_commands()) {
         const output = await this.rcon.send(command);
         if (command_failed(output)) throw new Error(`Shell build failed: ${output.trim()}`);
       }
-      this.log.info(`Box shell built: ${x1} ${y1} ${z1} .. ${x2} ${y2} ${z2} (${block})`);
+      this.log.info(
+        `Box shell built: ${b.minX - 1} ${b.minY - 1} ${b.minZ - 1} .. ${b.maxX + 1} ${b.maxY + 1} ${b.maxZ + 1} (${b.shellBlock})`,
+      );
     });
   }
 

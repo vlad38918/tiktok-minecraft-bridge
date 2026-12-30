@@ -44,9 +44,13 @@ TikTok LIVE ──(tiktok-live-connector)──► Node.js-мост ──(RCON 
 4. **15 секунд целой коробки.** Победа стримера: `+1` к счётчику побед, салют из фейерверков, победный звук,
    `title` «ПОБЕДА СТРИМЕРА!». Через 4 секунды коробка автоматически очищается, стримеру выдаются блоки
    на новый раунд, счётчик раундов увеличивается.
-5. **Внешняя оболочка.** Коробка снаружи обтянута неразрушимым каркасом 12×12×12 из бедрока
-   (внешние координаты `0 70 0 .. 11 81 11`), поэтому TNT и криперы не могут выйти наружу и не ломают
-   ландшафт вокруг. Внутренний объём — `1 71 1 .. 10 80 10` (10×10×10 = 1000 блоков).
+5. **Внешняя оболочка.** Коробка снаружи обтянута каркасом 12×12×12 из обычного стекла
+   (`minecraft:glass`, внешние координаты `0 70 0 .. 11 81 11`). Стекло каркаса **не разрушается взрывами**:
+   микро-плагин Paper `GlassShellGuard` вырезает `GLASS` из списка разрушаемых блоков в `EntityExplodeEvent`
+   и `BlockExplodeEvent`, поэтому TNT, криперы и огненные шары не могут пробить оболочку и не ломают
+   ландшафт вокруг. Плюс мост каждые 0,5 сек (в цикле опроса) доливает 6 граней каркаса обратно в стекло —
+   это чинит каркас, если блок убрали не взрывом (игрок, `/setblock`). Внутренний объём — `1 71 1 .. 10 80 10`
+   (10×10×10 = 1000 блоков), он по-прежнему разрушается.
 
 ---
 
@@ -80,6 +84,12 @@ tiktok-minecraft-bridge/
 │   ├── eula.txt
 │   ├── server.properties
 │   └── run.bat
+├── plugin/
+│   └── glass-shell-guard/ — микро-плагин Paper: стекло каркаса не ломается взрывами
+│       ├── build.ps1      — сборка против paper-api 1.20.4 и копирование в D:\MC_TikTok_Server\plugins
+│       ├── plugin.yml
+│       ├── GlassShellGuard.jar
+│       └── src/tiktokbox/glassshellguard/GlassShellGuard.java
 ├── tools/
 │   ├── version.ps1       — локальное версионирование (snapshot/list/restore/backup/status)
 │   └── hooks/post-commit — авто-тег на каждый коммит
@@ -101,7 +111,10 @@ tiktok-minecraft-bridge/
      `rcon.password=12345`, `server-port=25565`, `allow-flight=true`, `pvp=false`, `spawn-protection=0`;
    - `run.bat` — запускает сервер с `-Xms2G -Xmx2G` (рассчитано на 8 ГБ ОЗУ).
 2. Если папки ещё нет — создайте `D:\MC_TikTok_Server`, скопируйте туда `paper-1.20.4-*.jar` под именем
-   `paper.jar`, положите файлы из `server/` этого репозитория (`eula.txt`, `server.properties`, `run.bat`).
+   `paper.jar`, положите файлы из `server/` этого репозитория (`eula.txt`, `server.properties`, `run.bat`),
+   а также плагин `plugin/glass-shell-guard/GlassShellGuard.jar` в `D:\MC_TikTok_Server\plugins\`.
+   Пересобрать плагин после правок: `powershell -ExecutionPolicy Bypass -File plugin\glass-shell-guard\build.ps1`
+   (нужен JDK 17/21 и один запуск сервера, чтобы появились `libraries\...\paper-api-1.20.4-R0.1-SNAPSHOT.jar`).
 3. Запустите **`D:\MC_TikTok_Server\run.bat`** и дождитесь в консоли строк:
    ```
    RCON running on 127.0.0.1:25575
@@ -139,7 +152,7 @@ tiktok-minecraft-bridge/
   "box": {
     "minX": 1, "minY": 71, "minZ": 1,                    // внутренний объём коробки 10×10×10
     "maxX": 10, "maxY": 80, "maxZ": 10,
-    "shellBlock": "minecraft:bedrock"                    // материал внешнего каркаса 12×12×12
+    "shellBlock": "minecraft:glass"                      // материал внешнего каркаса 12×12×12 (стекло)
   },
   "holdSeconds": 15,                                     // сколько секунд нужно удержать коробку
   "pollIntervalMs": 500,                                 // частота подсчёта воздуха через RCON
@@ -223,7 +236,8 @@ npm start
 - **Состояние раунда:** фаза (`building` — стройка, `holding` — идёт отсчёт, `winning` — победа, пауза перед
   очисткой), шкала `ЗАСТРОЕНО`, таймер удержания, счётчик побед, номер раунда, очередь спавна.
 - **Кнопки:**
-  - «Построить каркас коробки» — заливает внешнюю оболочку 12×12×12 из бедрока (внутренность не трогает);
+  - «Построить каркас коробки» — заливает внешние 6 граней каркаса 12×12×12 стеклом `minecraft:glass`
+    (внутренность не трогает; при каждом опросе мост дополнительно восстанавливает грани);
   - «Очистить коробку» — заполняет внутренний объём воздухом, убивает мобов/TNT внутри, сбрасывает таймер,
     начинает новый раунд;
   - «Заполнить коробку (тест 15 сек)» — мгновенно заполняет коробку белой шерстью и запускает настоящий
@@ -276,9 +290,27 @@ npm start
 Счётчик `#air` живёт в objective `tt_air` (создаётся при подключении RCON). Полный цикл занимает 4 RCON-команды
 каждые 0,5 сек. Буфер находится внутри загруженных чанков (над коробкой), его не видно и он не мешает игре.
 
+### Стеклянный каркас и плагин `GlassShellGuard`
+
+- Каркас — 6 плоских граней из `minecraft:glass`: низ `0 70 0 .. 11 70 11`, верх `0 81 0 .. 11 81 11`,
+  стены `0 71 0 .. 0 80 11`, `11 71 0 .. 11 80 11`, `1 71 0 .. 10 80 0`, `1 71 11 .. 10 80 11`.
+- `GlassShellGuard` (Paper 1.20.4, `api-version: '1.20'`) слушает `EntityExplodeEvent` (TNT, криперы, огненные
+  шары, кровати и т.п.) и `BlockExplodeEvent` (взрывы блоков) с приоритетом `HIGHEST` и удаляет из
+  `event.blockList()` все блоки `Material.GLASS`. Шерсть, TNT и мобы внутри коробки взрываются как обычно.
+- Второй эшелон — в `GameEngine.poll_once()` перед подсчётом воздуха вызывается `restore_shell()`: те же 6
+  `fill ... minecraft:glass`, что и в `build_shell()`. На целом каркасе они возвращают `No blocks were filled`
+  (это не ошибка). Так каркас чинится, даже если стекло сломали не взрывом (игрок, `setblock`, `/fill`).
+- Сборка плагина: `powershell -ExecutionPolicy Bypass -File plugin\glass-shell-guard\build.ps1`
+  (класс компилируется `--release 17` против `paper-api-1.20.4-R0.1-SNAPSHOT.jar` и его зависимостей из
+  `D:\MC_TikTok_Server\libraries`, готовый `GlassShellGuard.jar` копируется в `D:\MC_TikTok_Server\plugins`).
+- Проверка в логе сервера после перезапуска: `[GlassShellGuard] GlassShellGuard enabled: minecraft:glass is immune to explosions`.
+
 ### Команды 1.20.4, которые использует мост
 
-- каркас: `fill 0 70 0 11 81 11 minecraft:bedrock` + внутренность `fill 1 71 1 10 80 10 minecraft:air`;
+- каркас (6 граней): `fill 0 70 0 11 70 11 minecraft:glass`, `fill 0 81 0 11 81 11 minecraft:glass`,
+  `fill 0 71 0 0 80 11 minecraft:glass`, `fill 11 71 0 11 80 11 minecraft:glass`,
+  `fill 1 71 0 10 80 0 minecraft:glass`, `fill 1 71 11 10 80 11 minecraft:glass`
+  (внутренность при очистке: `fill 1 71 1 10 80 10 minecraft:air`);
 - заливка: `fill 1 71 1 10 80 10 minecraft:white_wool`;
 - TNT: `summon minecraft:tnt <x> <y> <z> {Fuse:40}` (в 1.20.4 горение — поле `Fuse`);
 - крипер: `summon minecraft:creeper <x> <y> <z> {ignited:1b,Fuse:30s,ExplosionRadius:3b}`;
@@ -323,6 +355,8 @@ npm start
 | Стример заходит, но блоки не выдаются | Ник в `config.json` не совпадает с игровым (регистр важен) или игрок ещё не на сервере — мост повторяет попытку каждые 5 секунд и выдаст набор, как только игрок появится. |
 | Коробка не строится / команды RCON с ошибкой | Убедитесь, что в `server.properties` `enable-rcon=true` и сервер перезапущен после правок. |
 | TNT не ломает коробку | Проверьте `mobGriefing true` (мост выставляет его сам при подключении) и что TNT действительно спавнится внутри коробки (в консоли `Summoned new Primed TNT`). |
+| В логе сервера нет `[GlassShellGuard]` | Плагин не скопирован или не загрузился: скопируйте `plugin/glass-shell-guard/GlassShellGuard.jar` в `D:\MC_TikTok_Server\plugins\` и перезапустите сервер (или выполните `build.ps1`). Без плагина каркас из стекла будет пробиваться взрывами до следующего опроса, но мост всё равно восстановит грани через ≤ 0,5 сек. |
+| Стекло каркаса всё же разбито взрывом | Плагин не загружен (см. строку выше). Проверьте `plugins\GlassShellGuard.jar` и строку `Enabling GlassShellGuard` в логе; мост дополнительно восстанавливает 6 граней каждый опрос. |
 | Оверлей не обновляется | Откройте `http://localhost:3000/overlay` в браузере: должен идти WebSocket `/ws`. В OBS обновите Browser Source (правый клик → Refresh). |
 | `TikTok connect failed: Failed to retrieve Room ID...` | Эфир не запущен, неверный `@username` или TikTok временно блокирует запросы. Запустите LIVE, проверьте ник, нажмите «Подключить» ещё раз. |
 | После победы коробка не очистилась | `autoClearOnWin` должен быть `true`; в логе будет `Box cleared automatically; round N is ready`. |
@@ -360,7 +394,7 @@ powershell -ExecutionPolicy Bypass -File tools/version.ps1 snapshot -Message "fe
 powershell -ExecutionPolicy Bypass -File tools/version.ps1 list
 
 # Вернуть файлы из версии (создаёт новые изменения — сохраните их новым snapshot)
-powershell -ExecutionPolicy Bypass -File tools/version.ps1 restore -Tag v1.0.0
+powershell -ExecutionPolicy Bypass -File tools/version.ps1 restore -Tag v1.1.0
 
 # Бэкап всех веток и тегов одним bundle-файлом в backups/
 powershell -ExecutionPolicy Bypass -File tools/version.ps1 backup
