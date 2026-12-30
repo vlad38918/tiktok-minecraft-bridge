@@ -14,7 +14,10 @@ param(
     [string]$Tag = ''
 )
 
-$ErrorActionPreference = 'Stop'
+# Native git writes progress/fatal lines to stderr; with 'Stop' Windows PowerShell 5.1
+# turns those into terminating errors even when redirected. Every git call is checked
+# through $LASTEXITCODE and failures are raised explicitly with throw.
+$ErrorActionPreference = 'Continue'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
