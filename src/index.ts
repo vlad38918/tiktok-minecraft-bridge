@@ -921,11 +921,11 @@ class GameEngine {
   }
 
   /**
-   * /fill commands for the 6 outer faces of the 12x12x12 shell
-   * (minX-1..maxX+1, minY-1..maxY+1, minZ-1..maxZ+1). The interior is untouched:
-   * top and bottom faces cover only the 10x10 interior footprint, side faces
-   * cover the full height between them. Running them on an intact shell is a
-   * no-op ("No blocks were filled").
+   * /fill commands for the 12x12x12 shell (minX-1..maxX+1, minY-1..maxY+1, minZ-1..maxZ+1).
+   * The box has NO ROOF: bottom and 4 side walls are shellBlock glass, the top layer at
+   * y = maxY + 1 (Y=81) is cleared to air so the top stays strictly open. The interior is
+   * untouched: bottom and sides cover only the outer ring. Running these on an intact shell
+   * is a no-op ("No blocks were filled").
    */
   private shell_commands(): string[] {
     const b = this.cfg.box;
@@ -938,7 +938,7 @@ class GameEngine {
     const z2 = b.maxZ + 1;
     return [
       `fill ${x1} ${y1} ${z1} ${x2} ${y1} ${z2} ${block}`,
-      `fill ${x1} ${y2} ${z1} ${x2} ${y2} ${z2} ${block}`,
+      `fill ${x1} ${y2} ${z1} ${x2} ${y2} ${z2} minecraft:air`,
       `fill ${x1} ${y1 + 1} ${z1} ${x1} ${y2 - 1} ${z2} ${block}`,
       `fill ${x2} ${y1 + 1} ${z1} ${x2} ${y2 - 1} ${z2} ${block}`,
       `fill ${x1 + 1} ${y1 + 1} ${z1} ${x2 - 1} ${y2 - 1} ${z1} ${block}`,
