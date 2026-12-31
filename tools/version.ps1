@@ -78,6 +78,14 @@ function Invoke-Snapshot {
     Assert-GitRepo
     if (-not $Message.Trim()) { throw 'Message is required: -Message "<type(scope): summary>"' }
 
+    # Optional explicit version: -Tag vX.Y.Z. Without it the next version is computed from -Bump.
+    $explicitTag = $Tag.Trim()
+    if ($explicitTag) {
+        $null = ConvertTo-Version $explicitTag
+        & git rev-parse --verify "refs/tags/$explicitTag" *> $null
+        if ($LASTEXITCODE -eq 0) { throw "Tag already exists: $explicitTag" }
+    }
+
     & git add -A
     if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
 
@@ -97,7 +105,7 @@ function Invoke-Snapshot {
         }
         $env:VERSION_HOOK_SKIP = '1'
         try {
-            $next = Get-NextVersion (Get-CurrentTag) $Bump
+            if ($explicitTag) { $next = $explicitTag } else { $next = Get-NextVersion (Get-CurrentTag) $Bump }
             & git tag -a $next -m $Message
             if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $next" }
         } finally {
@@ -112,7 +120,7 @@ function Invoke-Snapshot {
         & git commit -m $Message
         if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
         $latest = Get-CurrentTag
-        $next = Get-NextVersion $latest $Bump
+        if ($explicitTag) { $next = $explicitTag } else { $next = Get-NextVersion $latest $Bump }
         & git tag -a $next -m $Message
         if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $next" }
     } finally {

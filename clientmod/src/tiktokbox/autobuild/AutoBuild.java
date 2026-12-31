@@ -4,14 +4,18 @@
 //   BUILD <token> <blockId> <minX> <minY> <minZ> <maxX> <maxY> <maxZ>
 //   CANCEL [<token>]
 // Build plan: creative flight inside the box (bridge sets /gamemode creative before BUILD).
-// The bot fills the lowest unfinished layer bottom-up in serpentine rows. Its hover point trails
-// the current cell by a fixed offset along the row direction, so it glides smoothly down each row
-// while the camera tracks the cell with only small changes; at row ends it turns around in a
-// smooth U-turn. Flight uses acceleration/brake limited integration (no teleports), a soft sway,
-// an S-curve camera at 8-12 deg/tick with a +/-0.4 deg micro-tremor and fast placement
-// (1-2 ticks per click) with short survey glances every 6-8 seconds.
+// The bot fills the lowest unfinished band bottom-up in serpentine rows, two vertical layers
+// (Y and Y+1) per pass: each column is closed to the band height before the sweep moves on.
+// Its hover point trails the current cell by a fixed offset along the row direction, so it glides
+// smoothly down each row while the camera tracks the cell with only small changes; at row ends it
+// turns around in a smooth U-turn. Flight holds the feet 2.0-2.3 blocks above the current band
+// layer (the 1.8-2.5 safety window, 0.2 above the band top): an auto-lift forces Input.JUMP and an
+// upward impulse whenever the vertical gap to the layer drops below 1.6 blocks or the feet are
+// inside the placing block. The camera is an inertial spring-damper (yawVel/pitchVel, 6-9 deg/tick
+// peak, 0.5-1.5 deg damped overshoot) and arcs through the center of each 2-4-cell mini-cluster.
+// Placement stays at rightClickSpeed = 1 tick per click with short survey glances every 6-8 s.
 // Crater blocks from explosions become the new lowest layer and are rebuilt first. All positions
-// are clamped inside the box (Y never above maxY + 1.45).
+// are clamped inside the box (Y never above maxY + 2.0).
 package tiktokbox.autobuild;
 
 import baritone.api.BaritoneAPI;
@@ -33,6 +37,7 @@ import net.minecraft.class_3965;
 import net.minecraft.class_638;
 import net.minecraft.class_746;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,7 +49,7 @@ public final class AutoBuild {
     private static final int SCAN_INTERVAL_TICKS = 2;
     private static final int STATUS_INTERVAL_TICKS = 10;
 
-    // Fast tempo: rightClickSpeed 1-2 ticks; survey glances 2-4 ticks every 6-8 s.
+    // Fast tempo: rightClickSpeed 1 tick; survey glances 2-4 ticks every 6-8 s.
     private static final int INITIAL_SURVEY_MIN_TICKS = 6;
     private static final int INITIAL_SURVEY_MAX_TICKS = 12;
     private static final int SURVEY_INTERVAL_MIN_TICKS = 120;
@@ -53,33 +58,48 @@ public final class AutoBuild {
     private static final int SURVEY_PAUSE_MAX_TICKS = 4;
     private static final int CLICK_BURST_MIN_TICKS = 12;
     private static final int CLICK_BURST_MAX_TICKS = 36;
-    private static final int[] CLICK_SPEED_OPTIONS = {1, 1, 1, 2};
+    private static final int RIGHT_CLICK_SPEED_TICKS = 1;
+    private static final int SWEEP_BAND_LAYERS = 2;
     private static final int CLICK_CONFIRM_TICKS = 3;
-    private static final float CLICK_ALIGN_YAW_DEG = 6.0F;
-    private static final float CLICK_ALIGN_PITCH_DEG = 6.0F;
+    private static final float CLICK_ALIGN_YAW_DEG = 8.0F;
+    private static final float CLICK_ALIGN_PITCH_DEG = 8.0F;
 
-    // Soft S-curve camera: 8-12 deg/tick cap, eased accel/brake, low-pass tremor +/-0.4 deg.
-    private static final float CAMERA_MIN_TURN_SPEED = 8.0F;
-    private static final float CAMERA_MAX_TURN_SPEED = 12.0F;
-    private static final float CAMERA_EASE_DEG = 18.0F;
-    private static final float CAMERA_ACCEL_FACTOR = 0.32F;
-    private static final float CAMERA_DECEL_FACTOR = 0.42F;
+    // Inertial camera: critically-tuned spring-damper per axis, 6-9 deg/tick peak, ~1 deg overshoot.
+    private static final float CAMERA_MIN_TURN_SPEED = 6.0F;
+    private static final float CAMERA_MAX_TURN_SPEED = 9.0F;
+    private static final float CAMERA_STIFFNESS = 0.34F;
+    private static final float CAMERA_DAMPING = 0.66F;
+    private static final float CAMERA_MAX_ACCEL = 4.2F;
     private static final float CAMERA_SNAP_DEG = 0.05F;
+    private static final float CAMERA_SNAP_VEL = 0.05F;
     private static final float CAMERA_TREMOR_DEG = 0.4F;
     private static final float TREMOR_SMOOTHING = 0.35F;
     private static final int CAMERA_CAP_REROLL_MIN_TICKS = 30;
     private static final int CAMERA_CAP_REROLL_MAX_TICKS = 70;
     private static final float EYE_HEIGHT = 1.62F;
 
-    // Smooth creative flight controller.
+    // Mini-cluster arc: adjacent cells in the current row are grouped in chunks of 2-4, and the
+    // camera gaze arcs through the chunk center at mid-cluster (bezier-like pull 4t(1-t)).
+    private static final int CLUSTER_MIN_CELLS = 2;
+    private static final int CLUSTER_MAX_CELLS = 4;
+    private static final double CLUSTER_ARC_PULL = 1.0D;
+
+    // Smooth creative flight controller with safe-height auto-lift.
     private static final double REACH_LIMIT = 4.25D;
-    private static final double HOVER_ABOVE_LAYER = 1.55D;
-    private static final double HOVER_TOP_EXTRA = 1.45D;
+    private static final double HOVER_ABOVE_LAYER = 2.20D;
+    private static final double HOVER_TOP_HOLD = 1.00D;
+    private static final double HOVER_TOP_EXTRA = 2.00D;
+    private static final double LIFT_TRIGGER_GAP = 1.60D;
+    private static final double LIFT_IMPULSE = 0.06D;
+    private static final double LIFT_MIN_CLIMB = 0.06D;
+    private static final double LIFT_MAX_CLIMB = 0.18D;
+    private static final double PLAYER_HALF_WIDTH = 0.29D;
+    private static final double PLAYER_HEIGHT = 1.80D;
     private static final double BOX_MARGIN = 0.35D;
-    private static final double FLY_MAX_SPEED = 0.20D;
-    private static final double FLY_APPROACH_GAIN = 0.22D;
-    private static final double FLY_ACCEL = 0.024D;
-    private static final double FLY_BRAKE = 0.045D;
+    private static final double FLY_MAX_SPEED = 0.28D;
+    private static final double FLY_APPROACH_GAIN = 0.30D;
+    private static final double FLY_ACCEL = 0.034D;
+    private static final double FLY_BRAKE = 0.061D;
     private static final double FLY_STOP_EPS = 0.030D;
     private static final double HOVER_TRAIL = 1.30D;
     private static final double HOVER_SIDE = 0.50D;
@@ -149,6 +169,31 @@ public final class AutoBuild {
     private int cameraCapTicksLeft = 0;
     private float facingTargetYaw = 0.0F;
     private float facingTargetPitch = 0.0F;
+
+    // Mini-cluster arc gaze for the current target (2-4 adjacent cells in the active row).
+    private boolean hasArcGaze = false;
+    private double arcGazeX = 0.0D;
+    private double arcGazeY = 0.0D;
+    private double arcGazeZ = 0.0D;
+    private double clusterCenterX = 0.0D;
+    private double clusterCenterY = 0.0D;
+    private double clusterCenterZ = 0.0D;
+    private double clusterProgress = 0.0D;
+
+    // Safe-height auto-lift state and reflected Input.JUMP fields. Intermediary names read from
+    // client-intermediary.jar: class_746.field_3913 (class_744 input) -> jump flag field_3904;
+    // class_310.field_1690 (GameOptions) -> jump key class_315.field_1903 -> pressed field_1653.
+    // class_743.method_3129 refreshes field_3904 from the jump key every player tick, so both the
+    // flag and the key's pressed state are set while lifting and released when lift ends.
+    private boolean lifting = false;
+    private int liftTicks = 0;
+    private boolean jumpKeyHeld = false;
+    private static boolean jumpFieldsResolved = false;
+    private static Field jumpInputOwnerField = null;
+    private static Field jumpFlagField = null;
+    private static boolean jumpKeyResolved = false;
+    private static Object jumpKeyBinding = null;
+    private static Field jumpKeyPressedField = null;
 
     // Serpentine sweep across the lowest unfinished layer.
     private int sweepLayerY = -1;
@@ -494,11 +539,15 @@ public final class AutoBuild {
         }
         if (hasTarget) {
             updateHoverForTarget();
-        } else if (!hasHover) {
+            updateClusterArc(world);
+        } else {
+            hasArcGaze = false;
+        }
+        if (!hasTarget && !hasHover) {
             setHoverOverBoxCenter();
         }
 
-        updateFlight(player, hoverX, hoverY, hoverZ);
+        updateFlight(player, world, hoverX, hoverY, hoverZ);
 
         boolean targetFound = hasTarget;
         if (targetFound) {
@@ -518,9 +567,15 @@ public final class AutoBuild {
             gazeY = surveyGazeY;
             gazeZ = surveyGazeZ;
         } else if (targetFound) {
-            gazeX = aimPointX;
-            gazeY = aimPointY;
-            gazeZ = aimPointZ;
+            if (hasArcGaze) {
+                gazeX = arcGazeX;
+                gazeY = arcGazeY;
+                gazeZ = arcGazeZ;
+            } else {
+                gazeX = aimPointX;
+                gazeY = aimPointY;
+                gazeZ = aimPointZ;
+            }
         } else if (hasLastAim) {
             gazeX = lastAimX;
             gazeY = frontierY < minY ? minY : frontierY;
@@ -586,6 +641,12 @@ public final class AutoBuild {
         flyVx = 0.0D;
         flyVy = 0.0D;
         flyVz = 0.0D;
+        lifting = false;
+        liftTicks = 0;
+        hasArcGaze = false;
+        if (jumpKeyHeld) {
+            setJumpInput(player, false);
+        }
         if (player != null) {
             player.method_18800(0.0D, 0.0D, 0.0D);
             class_1656 abilities = player.method_31549();
@@ -611,7 +672,7 @@ public final class AutoBuild {
 
     // --- Flight -----------------------------------------------------------------
 
-    private void updateFlight(class_746 player, double targetX, double targetY, double targetZ) {
+    private void updateFlight(class_746 player, class_638 world, double targetX, double targetY, double targetZ) {
         double px = player.method_23317();
         double py = player.method_23318();
         double pz = player.method_23321();
@@ -648,6 +709,30 @@ public final class AutoBuild {
             flyVx += ex * scale;
             flyVy += ey * scale;
             flyVz += ez * scale;
+        }
+
+        // Auto-lift: keep the feet 2.0-2.3 blocks above the active band's lowest layer. If the
+        // vertical gap to that layer drops under 1.6 blocks, the feet sink below the band top, or
+        // the player box overlaps the block being placed, force Input.JUMP and add an upward
+        // impulse so the bot climbs back to safe height instead of clipping into placed blocks.
+        int layer = frontierY < minY ? minY : frontierY;
+        int bandTopY = Math.min(layer + SWEEP_BAND_LAYERS - 1, maxY);
+        double bandTopSurface = bandTopY + 1.0D;
+        double layerGap = py - layer;
+        boolean insidePlacing = isFeetInsidePlacingBlock(world, px, py, pz);
+        boolean lift = layerGap < LIFT_TRIGGER_GAP || py < bandTopSurface || insidePlacing;
+        lifting = lift;
+        if (lift) {
+            liftTicks++;
+            setJumpInput(player, true);
+            double climb = (ty - py) * 0.60D + LIFT_IMPULSE;
+            climb = clamp(climb, LIFT_MIN_CLIMB, LIFT_MAX_CLIMB);
+            flyVy = Math.min(LIFT_MAX_CLIMB, Math.max(flyVy + LIFT_IMPULSE, climb));
+        } else {
+            liftTicks = 0;
+            if (jumpKeyHeld) {
+                setJumpInput(player, false);
+            }
         }
 
         double nx = px + flyVx;
@@ -724,6 +809,10 @@ public final class AutoBuild {
         }
     }
 
+    // Finds the next cell in the sweep. The active band is SWEEP_BAND_LAYERS tall: at each
+    // column the base layer is closed first, then the layers above it in the same column, so two
+    // adjacent layers (Y and Y+1) grow together in the current corner/cluster instead of waiting
+    // for the whole horizontal layer to finish.
     private void findNextTarget(class_638 world) {
         int layer = frontierY;
         if (layer < minY) {
@@ -733,24 +822,43 @@ public final class AutoBuild {
         int guard = 0;
         while (!sweepExhausted && guard < 4096) {
             guard++;
-            if (sweepX >= minX && sweepX <= maxX && sweepZ >= minZ && sweepZ <= maxZ
-                    && isPlaceable(world, sweepX, layer, sweepZ)
-                    && !isRecentClickTarget(sweepX, layer, sweepZ)) {
-                hasTarget = true;
-                targetCellX = sweepX;
-                targetCellY = layer;
-                targetCellZ = sweepZ;
-                aimPointX = cellAimX(sweepX, sweepZ);
-                aimPointY = layer;
-                aimPointZ = cellAimZ(layer, sweepX, sweepZ);
-                lastAimX = aimPointX;
-                lastAimZ = aimPointZ;
-                hasLastAim = true;
-                return;
+            if (sweepX >= minX && sweepX <= maxX && sweepZ >= minZ && sweepZ <= maxZ) {
+                int topY = Math.min(layer + SWEEP_BAND_LAYERS - 1, maxY);
+                for (int y = layer; y <= topY; y++) {
+                    if (isPlaceable(world, sweepX, y, sweepZ)
+                            && !isRecentClickTarget(sweepX, y, sweepZ)) {
+                        hasTarget = true;
+                        targetCellX = sweepX;
+                        targetCellY = y;
+                        targetCellZ = sweepZ;
+                        aimPointX = cellAimX(sweepX, sweepZ);
+                        aimPointY = y;
+                        aimPointZ = cellAimZ(y, sweepX, sweepZ);
+                        lastAimX = aimPointX;
+                        lastAimZ = aimPointZ;
+                        hasLastAim = true;
+                        return;
+                    }
+                }
+                if (isWaitingForColumnUpdate(world, layer, topY)) {
+                    hasTarget = false;
+                    return;
+                }
             }
             advanceSweep();
         }
         hasTarget = false;
+    }
+
+    // After the base block of the current column is placed, the client may need a tick to predict
+    // it; hold the sweep on this column briefly so the upper band layer is not skipped.
+    private boolean isWaitingForColumnUpdate(class_638 world, int layer, int topY) {
+        if (recentClickTicks <= 0 || recentClickX != sweepX || recentClickZ != sweepZ) {
+            return false;
+        }
+        int above = recentClickY + 1;
+        return recentClickY >= layer && recentClickY < topY && above <= topY
+                && isAirAt(world, sweepX, above, sweepZ);
     }
 
     private void updateHoverForTarget() {
@@ -761,7 +869,9 @@ public final class AutoBuild {
         double hz = cz + side;
         hoverX = clamp(hx, safeMinX(), safeMaxX());
         hoverZ = clamp(hz, safeMinZ(), safeMaxZ());
-        hoverY = hoverYFor(targetCellY);
+        // One hover height per band keeps the flight level steady while the aim alternates
+        // between the base and the upper cell of the same column.
+        hoverY = hoverYFor(frontierY < minY ? minY : frontierY);
         hasHover = true;
     }
 
@@ -773,7 +883,178 @@ public final class AutoBuild {
     }
 
     private double hoverYFor(int layerY) {
-        return clamp(layerY + HOVER_ABOVE_LAYER, minY, maxY + HOVER_TOP_EXTRA);
+        int bandTopY = Math.min(layerY + SWEEP_BAND_LAYERS - 1, maxY);
+        // Two-layer bands: feet 2.2 above the base layer (0.2 above the band's top surface).
+        // A single-layer top band (layer == maxY): feet 1.0 above the block top (2.0 above layer).
+        double desired = Math.min(layerY + HOVER_ABOVE_LAYER, bandTopY + 1.0D + HOVER_TOP_HOLD);
+        return clamp(desired, minY, maxY + HOVER_TOP_EXTRA);
+    }
+
+    private boolean isFeetInsidePlacingBlock(class_638 world, double px, double py, double pz) {
+        double minPx = px - PLAYER_HALF_WIDTH;
+        double maxPx = px + PLAYER_HALF_WIDTH;
+        double minPz = pz - PLAYER_HALF_WIDTH;
+        double maxPz = pz + PLAYER_HALF_WIDTH;
+        if (hasTarget) {
+            if (maxPx > targetCellX && minPx < targetCellX + 1.0D
+                    && maxPz > targetCellZ && minPz < targetCellZ + 1.0D
+                    && py + PLAYER_HEIGHT > targetCellY && py < targetCellY + 1.0D) {
+                return true;
+            }
+        }
+        int feetY = (int) Math.floor(py + 0.02D);
+        int x0 = (int) Math.floor(minPx);
+        int x1 = (int) Math.floor(maxPx);
+        int z0 = (int) Math.floor(minPz);
+        int z1 = (int) Math.floor(maxPz);
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                if (py < feetY + 1.0D && !isAirAt(world, x, feetY, z)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void setJumpInput(class_746 player, boolean pressed) {
+        try {
+            if (!jumpFieldsResolved) {
+                jumpFieldsResolved = true;
+                Class<?> playerClass = player == null ? Class.forName("net.minecraft.class_746") : player.getClass();
+                jumpInputOwnerField = playerClass.getField("field_3913");
+                Class<?> inputClass = jumpInputOwnerField.getType();
+                jumpFlagField = inputClass.getField("field_3904");
+            }
+            if (player != null && jumpInputOwnerField != null && jumpFlagField != null) {
+                Object input = jumpInputOwnerField.get(player);
+                if (input != null) {
+                    jumpFlagField.setBoolean(input, pressed);
+                }
+            }
+        } catch (Throwable ignored) {
+            jumpInputOwnerField = null;
+            jumpFlagField = null;
+        }
+        try {
+            if (!jumpKeyResolved) {
+                jumpKeyResolved = true;
+                class_310 mc = class_310.method_1551();
+                if (mc != null) {
+                    Field optionsField = mc.getClass().getField("field_1690");
+                    Object options = optionsField.get(mc);
+                    if (options != null) {
+                        Field keyField = options.getClass().getField("field_1903");
+                        Object key = keyField.get(options);
+                        if (key != null) {
+                            Field pressedField = key.getClass().getDeclaredField("field_1653");
+                            pressedField.setAccessible(true);
+                            jumpKeyBinding = key;
+                            jumpKeyPressedField = pressedField;
+                        }
+                    }
+                }
+            }
+            if (jumpKeyBinding != null && jumpKeyPressedField != null) {
+                jumpKeyPressedField.setBoolean(jumpKeyBinding, pressed);
+                jumpKeyHeld = pressed;
+            }
+        } catch (Throwable ignored) {
+            jumpKeyBinding = null;
+            jumpKeyPressedField = null;
+        }
+    }
+
+    // Partitions the active row into deterministic chunks of 2-4 adjacent columns and computes the
+    // arc gaze for the current target: cell aim pulled toward the chunk center by 4t(1-t), so at
+    // mid-cluster the gaze passes exactly through the mini-cluster center and eases back to the
+    // cell aim at chunk edges (no discontinuity when the next chunk starts).
+    private void updateClusterArc(class_638 world) {
+        int layer = frontierY;
+        if (layer < minY) {
+            hasArcGaze = false;
+            return;
+        }
+        int bandTop = Math.min(layer + SWEEP_BAND_LAYERS - 1, maxY);
+        int dirX = sweepDirX >= 0 ? 1 : -1;
+        int rowStart = dirX > 0 ? minX : maxX;
+        int rowLength = maxX - minX + 1;
+        int offset = 0;
+        int chunkOrdinal = 0;
+        int chunkStartX = targetCellX;
+        int chunkLength = 1;
+        int indexInChunk = 0;
+        boolean foundChunk = false;
+        while (offset < rowLength && chunkOrdinal < 128) {
+            int step = Math.min(clusterChunkLength(targetCellZ, chunkOrdinal), rowLength - offset);
+            for (int k = 0; k < step; k++) {
+                int cx = rowStart + dirX * (offset + k);
+                if (cx == targetCellX) {
+                    chunkStartX = rowStart + dirX * offset;
+                    chunkLength = step;
+                    indexInChunk = k;
+                    foundChunk = true;
+                    break;
+                }
+            }
+            if (foundChunk) {
+                break;
+            }
+            offset += step;
+            chunkOrdinal++;
+        }
+        if (!foundChunk) {
+            hasArcGaze = false;
+            return;
+        }
+
+        double sumX = 0.0D;
+        double sumY = 0.0D;
+        double sumZ = 0.0D;
+        int count = 0;
+        for (int k = 0; k < chunkLength; k++) {
+            int cx = chunkStartX + dirX * k;
+            if (cx < minX || cx > maxX) {
+                continue;
+            }
+            int cellY = -1;
+            for (int y = layer; y <= bandTop; y++) {
+                if (isAirAt(world, cx, y, targetCellZ)) {
+                    cellY = y;
+                    break;
+                }
+            }
+            if (cellY < 0) {
+                continue;
+            }
+            sumX += cx + 0.5D;
+            sumY += cellY;
+            sumZ += targetCellZ + 0.5D;
+            count++;
+        }
+        if (count == 0) {
+            hasArcGaze = false;
+            return;
+        }
+        clusterCenterX = sumX / count;
+        clusterCenterY = sumY / count;
+        clusterCenterZ = sumZ / count;
+        clusterProgress = chunkLength <= 1 ? 0.0D : (double) indexInChunk / (double) (chunkLength - 1);
+        double t = clamp(clusterProgress, 0.0D, 1.0D);
+        double pull = CLUSTER_ARC_PULL * 4.0D * t * (1.0D - t);
+        arcGazeX = aimPointX + (clusterCenterX - aimPointX) * pull;
+        arcGazeY = aimPointY + (clusterCenterY - aimPointY) * pull;
+        arcGazeZ = aimPointZ + (clusterCenterZ - aimPointZ) * pull;
+        hasArcGaze = true;
+    }
+
+    private int clusterChunkLength(int rowZ, int chunkOrdinal) {
+        int h = rowZ * 73856093 ^ chunkOrdinal * 19349663 ^ 0x5BD1E995;
+        h ^= (h >>> 15);
+        h *= 1274126177;
+        h ^= (h >>> 16);
+        int span = CLUSTER_MAX_CELLS - CLUSTER_MIN_CELLS + 1;
+        return CLUSTER_MIN_CELLS + Math.floorMod(h, span);
     }
 
     // --- Target helpers -----------------------------------------------------------
@@ -831,9 +1112,8 @@ public final class AutoBuild {
             recentClickY = targetCellY;
             recentClickZ = targetCellZ;
             recentClickTicks = CLICK_CONFIRM_TICKS;
-            if (sweepX == targetCellX && sweepZ == targetCellZ) {
-                advanceSweep();
-            }
+            // Stay on the current sweep column: findNextTarget closes the upper band layer here
+            // before the sweep advances to the next column.
             hasTarget = false;
             targetInReach = false;
         }
@@ -841,7 +1121,7 @@ public final class AutoBuild {
     }
 
     private void rollClickSpeed() {
-        clickSpeed = CLICK_SPEED_OPTIONS[rng.nextInt(CLICK_SPEED_OPTIONS.length)];
+        clickSpeed = RIGHT_CLICK_SPEED_TICKS;
         clickSpeedTicksLeft = CLICK_BURST_MIN_TICKS
                 + rng.nextInt(CLICK_BURST_MAX_TICKS - CLICK_BURST_MIN_TICKS + 1);
     }
@@ -883,8 +1163,8 @@ public final class AutoBuild {
 
         float yawError = wrapDegrees(targetYaw - aimYaw);
         float pitchError = targetPitch - aimPitch;
-        aimYawVel = stepTurn(aimYawVel, yawError, cameraTurnCap);
-        aimPitchVel = stepTurn(aimPitchVel, pitchError, cameraTurnCap);
+        aimYawVel = stepInertial(aimYawVel, yawError, cameraTurnCap);
+        aimPitchVel = stepInertial(aimPitchVel, pitchError, cameraTurnCap);
         aimYaw = wrapDegrees(aimYaw + aimYawVel);
         aimPitch = clamp(aimPitch + aimPitchVel, -89.0F, 89.0F);
 
@@ -898,23 +1178,17 @@ public final class AutoBuild {
         player.method_36457(clamp(aimPitch + tremorPitch, -89.0F, 89.0F));
     }
 
-    // S-curve per axis: smoothstep-shaped desired speed (ease-in from rest, ease-out on arrival),
-    // bounded by a kinematic stop curve and by 8-12 deg/tick, with limited accel and stronger brake.
-    private float stepTurn(float velocity, float error, float cap) {
-        float absError = Math.abs(error);
-        if (absError <= CAMERA_SNAP_DEG && Math.abs(velocity) <= 0.2F) {
+    // Inertial spring-damper per axis: accel = K*error - C*velocity, clamped to the accel cap and
+    // the rolled 6-9 deg/tick speed cap. Slightly underdamped (C=0.66) gives a 0.4-1.2 deg
+    // overshoot on 12-45 deg turns and settles in ~9-19 ticks without snapping.
+    private float stepInertial(float velocity, float error, float maxSpeed) {
+        if (Math.abs(error) <= CAMERA_SNAP_DEG && Math.abs(velocity) <= CAMERA_SNAP_VEL) {
             return 0.0F;
         }
-        float t = Math.min(1.0F, absError / CAMERA_EASE_DEG);
-        float ease = t * t * (3.0F - 2.0F * t);
-        float accel = cap * CAMERA_ACCEL_FACTOR;
-        float decel = cap * CAMERA_DECEL_FACTOR;
-        float desired = Math.min(cap * ease, (float) Math.sqrt(2.0D * decel * absError));
-        if (error < 0.0F) {
-            desired = -desired;
-        }
-        float limit = Math.abs(desired) < Math.abs(velocity) ? decel : accel;
-        return velocity + clamp(desired - velocity, -limit, limit);
+        float accel = CAMERA_STIFFNESS * error - CAMERA_DAMPING * velocity;
+        accel = clamp(accel, -CAMERA_MAX_ACCEL, CAMERA_MAX_ACCEL);
+        float next = velocity + accel;
+        return clamp(next, -maxSpeed, maxSpeed);
     }
 
     private boolean cameraAlignedForClick() {
@@ -978,6 +1252,13 @@ public final class AutoBuild {
         flyVx = 0.0D;
         flyVy = 0.0D;
         flyVz = 0.0D;
+        lifting = false;
+        liftTicks = 0;
+        hasArcGaze = false;
+        clusterProgress = 0.0D;
+        if (jumpKeyHeld) {
+            setJumpInput(null, false);
+        }
         frontierY = -1;
         lastAir = -1;
         air = 0;
