@@ -37,6 +37,7 @@ $JarTool = Join-Path $JdkBin 'jar.exe'
 if (-not $BaritoneJar) {
     $candidates = @(
         (Join-Path $Here 'libs\baritone-unoptimized-fabric-1.10.4.jar'),
+        (Join-Path (Split-Path -Parent $Here) 'bundle\mods\baritone-unoptimized-fabric-1.10.4.jar'),
         (Join-Path $env:TEMP 'opencode\baritone\baritone-unoptimized-fabric-1.10.4.jar')
     )
     $BaritoneJar = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1

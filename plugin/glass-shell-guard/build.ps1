@@ -2,12 +2,18 @@
 # Usage: powershell -ExecutionPolicy Bypass -File plugin\glass-shell-guard\build.ps1 [-ServerDir "D:\MC_TikTok_Server"]
 # Output: GlassShellGuard.jar next to this script and a copy in <ServerDir>\plugins\GlassShellGuard.jar
 param(
-    [string]$ServerDir = 'D:\MC_TikTok_Server',
+    [string]$ServerDir = '',
     [string]$JavaHome = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
+if (-not $ServerDir) {
+    $portableCandidate = Join-Path (Split-Path -Parent (Split-Path -Parent $Here)) 'mc-server'
+    if (Test-Path (Join-Path $portableCandidate 'libraries')) { $ServerDir = $portableCandidate }
+    elseif (Test-Path 'D:\MC_TikTok_Server') { $ServerDir = 'D:\MC_TikTok_Server' }
+    else { $ServerDir = $portableCandidate }
+}
 
 function Find-JdkBin {
     param([string]$Hint)

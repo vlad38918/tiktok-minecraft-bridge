@@ -6,6 +6,17 @@ test-*.log
 *.tsbuildinfo
 npm-debug.log*
 logs/
+.plugin-build/
 plugin/glass-shell-guard/build/
 clientmod/build/
 clientmod/stubs-build/
+mc-server/
+
+# Portable bundle binaries and templates must stay tracked
+!bundle/
+!bundle/**
+!bundle/server/*.jar
+!bundle/server/*.txt
+!bundle/server/*.properties
+!bundle/server/*.bat
+!bundle/mods/*.jar
