@@ -1,0 +1,46 @@
+﻿TikTok Box 10x10x10 — КАК ЗАПУСТИТЬ (v1.3.0)
+================================================
+
+1. ЧТО СКАЧАТЬ И УСТАНОВИТЬ НА НОВОМ ПК
+---------------------------------------
+- Node.js 20 или новее (рекомендуется 22.12+): https://nodejs.org/
+- Java 17 или 21 (Eclipse Temurin): https://adoptium.net/temurin/releases/
+- Minecraft Java 1.20.4 + Fabric Loader 0.17.x: https://fabricmc.net/use/installer/
+  (в TLauncher: выбрать версию 1.20.4 с Fabric)
+- Fabric API 0.97.3+1.20.4 (положить в %APPDATA%\.minecraft\mods\):
+  https://modrinth.com/mod/fabric-api
+
+Сервер PaperMC, плагин GlassShellGuard, мод TikTokBoxAutobuild и Baritone
+УЖЕ ЛЕЖАТ ВНУТРИ этой папки (bundle\) — скачивать их не нужно.
+
+2. УСТАНОВКА — ОДИН РАЗ
+-----------------------
+Запустите install.bat (двойной клик).
+Он сам:
+- проверит Node.js и Java (если нет — напишет, что скачать);
+- создаст папку mc-server и скачает PaperMC 1.20.4 (~41 МБ, нужен интернет);
+- положит плагин в mc-server\plugins\ и моды в %APPDATA%\.minecraft\mods\;
+- выполнит npm install и npm run build;
+- спросит ваш ник Minecraft/TLauncher и запишет его в config.json.
+
+3. ЗАПУСК ЭФИРА — ОДИН КЛИК
+--------------------------
+Запустите launch-all.bat.
+Он сам поднимет сервер (если RCON 25575 ещё закрыт), дождётся его, запустит
+мост и откроет в браузере админку: http://localhost:3000/admin
+
+Дальше:
+- Зайдите в Minecraft 1.20.4 (Fabric) на сервер localhost:25565 под своим ником.
+- В админке введите @username своего TikTok-стрима и нажмите «Подключить».
+- Оверлей для OBS / TikTok LIVE Studio (сцена 9:16, 1080x1920):
+  http://localhost:3000/overlay  (источник «Браузер», прозрачный фон).
+
+4. ЕСЛИ ЧТО-ТО НЕ ТАК
+---------------------
+- Нет интернета при установке — скачайте paper-1.20.4-499.jar вручную
+  со страницы https://papermc.io/downloads/paper (версия 1.20.4, build 499)
+  и положите в mc-server\paper-1.20.4-499.jar, затем снова install.bat.
+- Если на этом ПК уже есть D:\MC_TikTok_Server — он не тронут, портативный
+  сервер ставится в D:\portable-box\mc-server; одновременно два сервера
+  на портах 25565/25575/3000 не запустятся (закройте лишний).
+- Подробности: README.md в этой же папке.
