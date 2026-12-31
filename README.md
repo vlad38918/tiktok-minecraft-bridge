@@ -1,4 +1,10 @@
-# TikTok LIVE → Minecraft 1.20.4 «Застрой коробку 10×10×10» (v1.3.0)
+# TikTok LIVE → Minecraft 1.20.4 «Застрой коробку 10×10×10»
+
+[![Release](https://img.shields.io/github/v/release/vlad38918/tiktok-minecraft-bridge?sort=semver&color=22d3ee)](https://github.com/vlad38918/tiktok-minecraft-bridge/releases)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.20.4-34d399)](https://www.minecraft.net/)
+[![PaperMC](https://img.shields.io/badge/PaperMC-1.20.4%20build%20499-facc15)](https://papermc.io/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.12%2B-3c873a)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Самодостаточный набор для стрим-игры **«Застрой коробку 10×10×10 и удержи её 15 секунд»**:
 зрители TikTok LIVE подарками, лайками, подписками и сообщениями ломают стеклянную коробку
@@ -15,6 +21,8 @@ tiktok-minecraft-bridge\
 ├── install.ps1              — логика установки (Node/Java, сервер, плагин, моды, npm, ник)
 ├── launch-all.bat           — запуск эфира в один клик (сервер + мост + админка)
 ├── start.bat                — запуск только моста (если сервер уже поднят вручную)
+├── УСТАНОВКА(ПРОЧИТАТЬ).txt — краткая шпаргалка: что скачать и как запустить
+├── LICENSE                  — лицензия MIT
 ├── config.json              — настройки моста (ник, коробка, RCON, HTTP, подарки, авто-застройка)
 ├── package.json             — зависимости и сборка моста (Node.js, TypeScript)
 ├── src\                     — исходники моста (src\index.ts)
