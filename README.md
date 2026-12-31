@@ -1,5 +1,7 @@
 # TikTok LIVE → Minecraft 1.20.4 «Застрой коробку 10×10×10»
 
+![TNT взрыв в коробке 10×10×10 — превью](docs/preview.gif)
+
 [![Release](https://img.shields.io/github/v/release/vlad38918/tiktok-minecraft-bridge?sort=semver&color=22d3ee)](https://github.com/vlad38918/tiktok-minecraft-bridge/releases)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.4-34d399)](https://www.minecraft.net/)
 [![PaperMC](https://img.shields.io/badge/PaperMC-1.20.4%20build%20499-facc15)](https://papermc.io/)
@@ -15,6 +17,15 @@
 клиента уже лежат внутри в папке `bundle/`. Интернет нужен только для скачивания PaperMC
 (один раз, ~41 МБ), `npm install` и самой игры в TikTok.
 
+### English Summary
+
+**TikTok LIVE → Minecraft 1.20.4 “Build the 10×10×10 Box”** is a self-contained interactive stream game:
+TikTok LIVE gifts, likes, follows and chat messages spawn TNT, creepers, fireballs and mobs to smash a glass box,
+while the streamer (manually or with the bundled Fabric autobuild mod) rebuilds it with white wool and holds it
+intact for 15 seconds to win the round. One click installs PaperMC 1.20.4, the GlassShellGuard plugin, the client
+mods, the Node.js bridge and a 9:16 OBS / TikTok LIVE Studio overlay — everything is bundled in this repository;
+you only need Node.js 20+, Java 17/21, Minecraft 1.20.4 + Fabric Loader and Fabric API.
+
 ```
 tiktok-minecraft-bridge\
 ├── install.bat              — установка в один клик (запускать первым)
@@ -22,6 +33,7 @@ tiktok-minecraft-bridge\
 ├── launch-all.bat           — запуск эфира в один клик (сервер + мост + админка)
 ├── start.bat                — запуск только моста (если сервер уже поднят вручную)
 ├── УСТАНОВКА(ПРОЧИТАТЬ).txt — краткая шпаргалка: что скачать и как запустить
+├── docs\preview.gif         — GIF-превью в шапке README (взрыв TNT в коробке)
 ├── LICENSE                  — лицензия MIT
 ├── config.json              — настройки моста (ник, коробка, RCON, HTTP, подарки, авто-застройка)
 ├── package.json             — зависимости и сборка моста (Node.js, TypeScript)
